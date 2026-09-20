@@ -134,6 +134,19 @@ async function init() {
       ano INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS staff_chat_messages (
+      id SERIAL PRIMARY KEY,
+      channel TEXT NOT NULL CHECK(channel IN ('geral','avaliacoes','duvidas')),
+      body TEXT NOT NULL,
+      author_matricula TEXT NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS staff_chat_reads (
+      user_matricula TEXT PRIMARY KEY,
+      last_seen_at TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+
     CREATE TABLE IF NOT EXISTS tentativas (
       id SERIAL PRIMARY KEY,
       simulado_id INTEGER NOT NULL,
@@ -203,6 +216,9 @@ async function init() {
     CREATE INDEX IF NOT EXISTS idx_questoes_disciplina ON questoes(disciplina_id);
     CREATE INDEX IF NOT EXISTS idx_questoes_materia ON questoes(materia);
     CREATE INDEX IF NOT EXISTS idx_disciplinas_contexto ON disciplinas(curso, serie, unidade, ano);
+    CREATE INDEX IF NOT EXISTS idx_staff_chat_channel_created ON staff_chat_messages(channel, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_staff_chat_author ON staff_chat_messages(author_matricula);
+    CREATE INDEX IF NOT EXISTS idx_staff_chat_reads_seen ON staff_chat_reads(last_seen_at);
     CREATE INDEX IF NOT EXISTS idx_tentativas_simulado_aluno_status ON tentativas(simulado_id, aluno_matricula, status);
     CREATE INDEX IF NOT EXISTS idx_tentativas_simulado_matricula_status ON tentativas(simulado_id, matricula, status);
     CREATE INDEX IF NOT EXISTS idx_tentativas_bloqueio ON tentativas(simulado_id, aluno_matricula, bloqueado, liberado_em);

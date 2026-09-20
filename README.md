@@ -1,73 +1,112 @@
 AvaliaCEEP
 
-Visao geral
-- Portal de avaliacoes com perfis (admin, professor, aluno)
-- Backend em Node.js + Express
-- Banco Postgres
-- Front-end estatico em HTML/CSS/JS
-- App Android via Capacitor (usa a mesma URL do servidor)
+Visão geral
+- Portal de avaliações com perfis `admin`, `professor` e `aluno`.
+- Backend em Node.js + Express com PostgreSQL.
+- Front-end estático em HTML/CSS/JS puro.
+- Aplicativo Android via Capacitor usando a mesma base web.
 
-Recursos principais
-- Autenticacao por perfil
-- Simulados e questoes com gerenciamento via painel
-- Resultados e graficos
-- Recuperacao de senha por e-mail (opcional, SMTP)
-- Backup automatico do banco (opcional)
+Funcionalidades principais
+- Autenticação por perfil com sessão.
+- Banco de questões com curso, série, unidade, disciplina e imagem.
+- Criação, edição, replicação e reaplicação de avaliações.
+- Aplicação digital para alunos com controle de tempo, avisos e bloqueio.
+- Impressão personalizada por aluno com cabeçalho, token e QR para correção impressa.
+- Resultados, gráficos, ranking e relatórios por turma/série.
+- Liberação manual de tentativas bloqueadas.
+- Chat interno para professores e administradores com presença online/offline.
+- Recuperação de senha por solicitação e reset administrativo.
 
 Stack
-- Node.js, Express
-- Postgres
-- HTML, CSS, JavaScript
-- Capacitor (Android)
+- Node.js
+- Express
+- PostgreSQL
+- HTML, CSS e JavaScript
+- Capacitor Android
 
 Requisitos
-- Node.js (LTS recomendado)
-- Postgres
-- (Opcional) Java/Android Studio para build do app
+- Node.js 18+
+- PostgreSQL 13+ ou compatível
+- Java/Android Studio apenas para build Android
 
-Instalacao e execucao
-1) `npm install`
-2) Configure as variaveis de ambiente (veja abaixo)
-3) `npm start`
-4) Acesse `http://localhost:3000`
+Instalação
+1. `npm install`
+2. Configure o arquivo `.env`
+3. `npm start`
+4. Acesse `http://localhost:3000`
 
 Scripts
-- `npm start` inicia o servidor
-- `npm run start:prod` define `NODE_ENV=production`
+- `npm start`: inicia o servidor
+- `npm run start:prod`: inicia com `NODE_ENV=production`
+- `npm run backup:db`: executa backup manual do banco
+- `npm run cap:update-url`: atualiza a URL usada pelo app Android
+- `npm test`: valida a sintaxe de `server.js`, `db.js` e `public/script.js`
 
-Variaveis de ambiente
-- `PORT` porta do servidor (padrao 3000)
-- `SESSION_SECRET` chave da sessao
-- `NODE_ENV` use `production` para cookies seguros em HTTPS
-- `DATABASE_URL` string completa do Postgres (opcional)
-- `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` credenciais do Postgres
-- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` envio de e-mail (opcional)
-- `BACKUP_ENABLED=1` ativa backup automatico (usa `pg_dump`)
-- `BACKUP_HOUR` (0-23) hora do backup diario (padrao 2)
-- `BACKUP_MINUTE` (0-59) minuto do backup diario (padrao 0)
-- `BACKUP_ON_START=1` executa backup ao iniciar o servidor
-- `BACKUP_KEEP` quantidade de backups mantidos (padrao 5)
+Variáveis de ambiente
+- `PORT`: porta HTTP, padrão `3000`
+- `SESSION_SECRET`: segredo da sessão
+- `NODE_ENV`: use `production` em ambiente real
+- `DATABASE_URL`: conexão completa com Postgres, opcional
+- `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`: conexão Postgres
+- `PG_DUMP_PATH`: caminho do `pg_dump`, opcional
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`: envio de e-mail
+- `BACKUP_ENABLED=1`: ativa backup automático
+- `BACKUP_HOUR`, `BACKUP_MINUTE`: agenda do backup
+- `BACKUP_ON_START=1`: executa backup ao iniciar
+- `BACKUP_KEEP`: quantidade de arquivos mantidos
 
 Estrutura do projeto
-- `server.js` API, sessao e regras de negocio
-- `db.js` schema Postgres e indices
-- `public/` front-end estatico
-- `docs/API.md` documentacao de rotas
-- `docs/APK.md` guia do APK (Android)
-- `scripts/` utilitarios
+- `server.js`: rotas, autenticação e regras de negócio
+- `db.js`: schema, índices e migrações incrementais
+- `public/`: telas e assets da aplicação
+- `scripts/`: utilitários operacionais
+- `docs/API.md`: rotas da API
+- `docs/Projeto_AvaliaCEEP.md`: visão funcional e operacional
+- `docs/APK.md`: fluxo do app Android
 
-Android (Capacitor)
-- O app Android aponta para a mesma URL do servidor
-- Atualize a URL quando trocar o ambiente (dev/prod)
-- Consulte `docs/APK.md` para o passo a passo
+Páginas principais
+- `public/dashboard.html`
+- `public/questoes.html`
+- `public/simulados-criar.html`
+- `public/simulado-detalhe.html`
+- `public/simulados-aluno.html`
+- `public/simulado-realizar.html`
+- `public/simulado-revisao.html`
+- `public/resultados.html`
+- `public/graficos.html`
+- `public/liberacoes.html`
+- `public/chat-professores.html`
+- `public/correcao-impressa.html`
+- `public/perfil.html`
 
-Backups
-- O backup usa `pg_dump` quando `BACKUP_ENABLED=1`
-- Configure horario e quantidade de backups via variaveis de ambiente
+Banco e inicialização
+- `db.init()` cria tabelas, índices e colunas faltantes na subida do servidor.
+- O sistema mantém histórico por ano letivo.
+- `last_activity` é usado para presença de alunos, professores e admins.
+- O chat interno usa `staff_chat_messages` e `staff_chat_reads`.
 
-Notas
-- O seed inicial cria 1 admin, 1 professor e 1 aluno quando o banco esta vazio
-- O app segue a mesma regra do desktop para selecao de ano (via `/api/anos`)
+Validação atual
+- O projeto não possui suíte de testes automatizados.
+- A validação hoje é majoritariamente manual, com checagem sintática mínima via `npm test`.
+- Comandos úteis:
+  - `node --check server.js`
+  - `node --check db.js`
+  - `node --check public/script.js`
 
-Licenca
-- Defina a licenca aqui (ex.: MIT)
+Checklist manual recomendado
+1. Login com `admin`, `professor` e `aluno`
+2. Cadastro e edição de questão com disciplina/imagem/curso
+3. Inclusão de questão do banco em um simulado
+4. Aplicação de avaliação e envio pelo aluno
+5. Impressão por aluno, QR/token e correção impressa
+6. Revisão, resultados, gráficos e liberações
+7. Chat interno, badge do menu e presença online/offline
+8. Layout mobile do menu lateral e badges
+
+Observações importantes
+- `npm test` valida sintaxe, mas não substitui teste funcional.
+- Há bastante lógica concentrada em `public/script.js` e `server.js`; qualquer mudança grande deve ser testada por fluxo.
+- O diretório `backups/` é preenchido apenas quando o backup é executado.
+
+Licença
+- Definir conforme a política do projeto.

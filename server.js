@@ -83,8 +83,57 @@ function getPrintTokenUser(token) {
   }
   return data.user || null;
 }
-const LOGIN_WINDOW_MS = 10 * 60 * 1000;
-const LOGIN_MAX = 8;
+const PRINTED_TEST_TOKEN_SECRET = process.env.PRINTED_TEST_TOKEN_SECRET || process.env.SESSION_SECRET || "printed-test-secret";
+function toBase64Url(value) {
+  return Buffer.from(String(value), "utf8")
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+function fromBase64Url(value) {
+  const normalized = String(value || "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/");
+  const pad = normalized.length % 4;
+  const full = normalized + (pad ? "=".repeat(4 - pad) : "");
+  return Buffer.from(full, "base64").toString("utf8");
+}
+function signPrintedTestPayload(payload) {
+  return crypto
+    .createHmac("sha256", PRINTED_TEST_TOKEN_SECRET)
+    .update(payload)
+    .digest("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+function createPrintedTestToken(data) {
+  const payload = toBase64Url(JSON.stringify(data));
+  const sig = signPrintedTestPayload(payload);
+  return `${payload}.${sig}`;
+}
+function parsePrintedTestToken(token) {
+  const raw = String(token || "").trim();
+  if (!raw || !raw.includes(".")) return null;
+  const [payload, sig] = raw.split(".");
+  if (!payload || !sig) return null;
+  const expected = signPrintedTestPayload(payload);
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (sigBuf.length !== expectedBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
+  try {
+    const parsed = JSON.parse(fromBase64Url(payload));
+    if (!parsed || typeof parsed !== "object") return null;
+    if (parsed.exp && Date.now() > Number(parsed.exp)) return null;
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+  const LOGIN_WINDOW_MS = 10 * 60 * 1000;
+  const LOGIN_MAX = 8;
 
 function isRateLimited(ip) {
   const now = Date.now();
@@ -113,6 +162,50 @@ function registerFailedAttempt(ip) {
 
 function clearFailedAttempts(ip) {
   loginAttempts.delete(ip);
+}
+
+function normalizePublicImageUrl(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return null;
+
+  const lowered = raw.toLowerCase();
+  if (
+    lowered === "null" ||
+    lowered === "undefined" ||
+    lowered.startsWith("blob:") ||
+    lowered.startsWith("data:")
+  ) {
+    return null;
+  }
+
+  const slashed = raw.replace(/\\/g, "/");
+  const withoutDotPrefix = slashed.replace(/^\.\/+/, "");
+
+  if (/^https?:\/\//i.test(withoutDotPrefix)) {
+    try {
+      const parsed = new URL(withoutDotPrefix);
+      const pathname = parsed.pathname.replace(/\\/g, "/");
+      if (pathname.startsWith("/uploads/") || pathname.startsWith("/assets/")) {
+        return `${pathname}${parsed.search}${parsed.hash}`;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  const publicMatch = withoutDotPrefix.match(/(?:^|\/)public\/(uploads|assets)\/(.+)$/i);
+  if (publicMatch) {
+    return `/${publicMatch[1].toLowerCase()}/${publicMatch[2]}`;
+  }
+  if (/^(uploads|assets)\//i.test(withoutDotPrefix)) {
+    return `/${withoutDotPrefix}`;
+  }
+  if (/^\/(uploads|assets)\//i.test(withoutDotPrefix)) {
+    return withoutDotPrefix;
+  }
+
+  return null;
 }
 
 // Rate limit simples (solicitação de senha)
@@ -276,8 +369,6 @@ async function touchLastActivity(req) {
   try {
     const u = req.session?.user;
     if (!u) return;
-    const perfil = String(u.perfil || "").trim().toLowerCase();
-    if (perfil !== "aluno") return;
     const matricula = String(u.matricula || "").trim();
     if (!matricula) return;
     const now = Date.now();
@@ -329,6 +420,17 @@ function requireAdminOrProfessor(req, res, next) {
   const p = perfil;
   if (p !== "admin" && p !== "professor") return res.status(403).json({ ok: false, msg: "Acesso negado." });
   next();
+}
+
+const STAFF_CHAT_CHANNELS = [
+  { id: "geral", nome: "Geral", descricao: "Comunicados e trocas rápidas." },
+  { id: "avaliacoes", nome: "Avaliações", descricao: "Aplicação, simulados e gabaritos." },
+  { id: "duvidas", nome: "Dúvidas", descricao: "Ajuda operacional entre professores." },
+];
+
+function normalizeStaffChatChannel(value) {
+  const channel = String(value || "").trim().toLowerCase();
+  return STAFF_CHAT_CHANNELS.some((item) => item.id === channel) ? channel : "geral";
 }
 
 // Ano do sistema (preferir o ano exibido no portal via sessão)
@@ -455,6 +557,184 @@ app.get("/api/me", async (req, res) => {
     primeiroAcessoTipo: row ? (row.primeiro_acesso || 0) : 0,
     ano: anoSistema(req),
   });
+});
+
+app.get("/api/staff-chat/channels", requireLogin, requireAdminOrProfessor, async (req, res) => {
+  const rows = await db.prepare(`
+    SELECT
+      channel,
+      COUNT(*)::int AS total,
+      MAX(created_at) AS last_at
+    FROM staff_chat_messages
+    GROUP BY channel
+  `).all();
+
+  const byChannel = new Map((rows || []).map((row) => [String(row.channel), row]));
+  const channels = STAFF_CHAT_CHANNELS.map((channel) => ({
+    ...channel,
+    total: Number(byChannel.get(channel.id)?.total || 0),
+    last_at: byChannel.get(channel.id)?.last_at || null,
+  }));
+
+  return res.json({ ok: true, channels });
+});
+
+app.get("/api/staff-chat/staff-presence", requireLogin, requireAdminOrProfessor, async (req, res) => {
+  const minutes = Math.max(1, Math.min(30, Number(req.query.minutes || 5)));
+  const rows = await db.prepare(`
+    SELECT
+      u.matricula,
+      u.nome,
+      u.perfil,
+      u.last_activity,
+      CASE
+        WHEN u.last_activity IS NOT NULL
+         AND u.last_activity >= NOW() - INTERVAL '${minutes} minutes'
+        THEN 1 ELSE 0
+      END AS online
+    FROM users u
+    WHERE u.perfil IN ('professor', 'admin')
+      ORDER BY online DESC, LOWER(u.nome) ASC, u.matricula ASC
+  `).all();
+
+  return res.json({
+    ok: true,
+    minutes,
+    total: rows.length,
+    online: rows.filter((row) => Number(row.online) === 1).length,
+      rows: rows.map((row) => ({
+        matricula: row.matricula,
+        nome: row.nome,
+        perfil: row.perfil,
+        last_activity: row.last_activity || null,
+        online: Number(row.online) === 1,
+      })),
+    });
+  });
+
+app.get("/api/staff-chat/messages", requireLogin, requireAdminOrProfessor, async (req, res) => {
+  const channel = normalizeStaffChatChannel(req.query.channel);
+  const limit = Math.min(100, Math.max(10, Number(req.query.limit || 60)));
+
+  const rows = await db.prepare(`
+    SELECT
+      scm.id,
+      scm.channel,
+      scm.body,
+      scm.author_matricula,
+      scm.created_at,
+      u.nome AS author_nome,
+      u.perfil AS author_perfil
+    FROM staff_chat_messages scm
+    LEFT JOIN users u ON u.matricula = scm.author_matricula
+    WHERE scm.channel = ?
+    ORDER BY scm.created_at DESC, scm.id DESC
+    LIMIT ?
+  `).all(channel, limit);
+
+  return res.json({
+    ok: true,
+    channel,
+    messages: (rows || []).slice().reverse(),
+  });
+});
+
+app.get("/api/staff-chat/unread", requireLogin, requireAdminOrProfessor, async (req, res) => {
+  const matricula = String(req.session.user.matricula || "").trim();
+  const readRow = await db.prepare(`
+    SELECT last_seen_at
+    FROM staff_chat_reads
+    WHERE user_matricula = ?
+  `).get(matricula);
+
+  const countRow = readRow?.last_seen_at
+    ? await db.prepare(`
+        SELECT COUNT(*)::int AS total
+        FROM staff_chat_messages
+        WHERE created_at > ? AND author_matricula <> ?
+      `).get(readRow.last_seen_at, matricula)
+    : await db.prepare(`
+        SELECT COUNT(*)::int AS total
+        FROM staff_chat_messages
+        WHERE author_matricula <> ?
+      `).get(matricula);
+
+  const latestRow = await db.prepare(`
+    SELECT MAX(created_at) AS last_at
+    FROM staff_chat_messages
+  `).get();
+
+  return res.json({
+    ok: true,
+    total: Number(countRow?.total || 0),
+    last_at: latestRow?.last_at || null,
+    seen_at: readRow?.last_seen_at || null,
+  });
+});
+
+app.post("/api/staff-chat/seen", requireLogin, requireAdminOrProfessor, async (req, res) => {
+  const matricula = String(req.session.user.matricula || "").trim();
+  const seenAtRaw = String(req.body.seen_at || "").trim();
+  const seenAt = seenAtRaw ? new Date(seenAtRaw) : null;
+  if (seenAtRaw && Number.isNaN(seenAt?.getTime?.())) {
+    return res.status(400).json({ ok: false, msg: "Data de leitura inválida." });
+  }
+
+  const latestRow = await db.prepare(`
+    SELECT MAX(created_at) AS last_at
+    FROM staff_chat_messages
+  `).get();
+  const finalSeenAt = seenAtRaw || latestRow?.last_at || new Date().toISOString();
+
+  await db.prepare(`
+    INSERT INTO staff_chat_reads (user_matricula, last_seen_at)
+    VALUES (?, ?)
+    ON CONFLICT (user_matricula)
+    DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at
+  `).run(matricula, finalSeenAt);
+
+  return res.json({ ok: true, seen_at: finalSeenAt });
+});
+
+app.post("/api/staff-chat/messages", requireLogin, requireAdminOrProfessor, async (req, res) => {
+  const channel = normalizeStaffChatChannel(req.body.channel);
+  const body = String(req.body.body || "").trim();
+  if (!body) return res.status(400).json({ ok: false, msg: "Digite uma mensagem." });
+  if (body.length > 2000) return res.status(400).json({ ok: false, msg: "Mensagem muito longa." });
+
+  const authorMatricula = String(req.session.user.matricula || "").trim();
+  const info = await db.prepare(`
+    INSERT INTO staff_chat_messages (channel, body, author_matricula)
+    VALUES (?, ?, ?)
+    RETURNING id
+  `).get(channel, body, authorMatricula);
+
+  audit(req, "staff_chat.create", { id: info?.id, channel });
+  return res.json({ ok: true, id: info?.id });
+});
+
+app.delete("/api/staff-chat/messages/:id", requireLogin, requireAdminOrProfessor, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!id) return res.status(400).json({ ok: false, msg: "Mensagem inválida." });
+
+  const row = await db.prepare(`
+    SELECT id, author_matricula, channel
+    FROM staff_chat_messages
+    WHERE id = ?
+  `).get(id);
+  if (!row) return res.status(404).json({ ok: false, msg: "Mensagem não encontrada." });
+
+  const perfil = String(req.session.user.perfil || "").trim().toLowerCase();
+  const matricula = String(req.session.user.matricula || "").trim();
+  const isAdmin = perfil === "admin";
+  const isOwner = matricula && matricula === String(row.author_matricula || "").trim();
+  if (!isAdmin && !isOwner) {
+    return res.status(403).json({ ok: false, msg: "Sem permissão para excluir esta mensagem." });
+  }
+
+  await db.prepare("DELETE FROM staff_chat_messages WHERE id = ?").run(id);
+  audit(req, "staff_chat.delete", { id, channel: row.channel });
+  return res.json({ ok: true });
 });
 
 // Ping de atividade (mantém online)
@@ -1088,7 +1368,7 @@ app.post("/api/questoes", requireLogin, requireStaff, async (req, res) => {
     curso ? String(curso).trim() : null,
     serie ? String(serie).trim() : null,
     unidade ? String(unidade).trim() : null,
-    imagem_url ? String(imagem_url).trim() : null,
+    normalizePublicImageUrl(imagem_url),
     (disciplina_id !== undefined && disciplina_id !== null && String(disciplina_id).trim() !== "") ? Number(disciplina_id) : null,
     req.session.user.matricula
   );
@@ -1127,7 +1407,7 @@ app.put("/api/questoes/:id", requireLogin, requireStaff, async (req, res) => {
     materia ? String(materia).trim() : null,
     tags ? String(tags).trim() : null,
     (disciplina_id !== undefined && disciplina_id !== null && String(disciplina_id).trim() !== "") ? Number(disciplina_id) : null,
-    imagem_url ? String(imagem_url).trim() : null,
+    normalizePublicImageUrl(imagem_url),
     serie ? String(serie).trim() : null,
     unidade ? String(unidade).trim() : null,
     id
@@ -1139,6 +1419,18 @@ app.put("/api/questoes/:id", requireLogin, requireStaff, async (req, res) => {
 
 app.delete("/api/questoes/:id", requireLogin, requireStaff, async (req, res) => {
   const id = Number(req.params.id);
+  const q = await db.prepare("SELECT id, criada_por_matricula FROM questoes WHERE id=?").get(id);
+  if (!q) return res.status(404).json({ ok:false, msg:"Questão não encontrada" });
+
+  const perfil = String(req.user?.perfil || req.session?.user?.perfil || "").trim().toLowerCase();
+  const matricula = String(req.user?.matricula || req.session?.user?.matricula || "").trim();
+
+  if (perfil !== "admin") {
+    if (!matricula || String(q.criada_por_matricula || "").trim() !== matricula) {
+      return res.status(403).json({ ok:false, msg:"Você não pode apagar questões de outro professor." });
+    }
+  }
+
   await db.prepare("DELETE FROM questoes WHERE id=?").run(id);
   audit(req, "questao.delete", { id });
   res.json({ ok:true });
@@ -1178,6 +1470,50 @@ app.get("/api/admin/simulados", requireLogin, requireStaff, async (req, res) => 
   res.json({ ok: true, simulados: rows });
 });
 
+app.get("/api/admin/simulados/:id/print-pack", requireLogin, requireAdminOrProfessor, async (req, res) => {
+  const simuladoId = Number(req.params.id);
+  if (!simuladoId) return res.status(400).json({ ok: false, msg: "Avaliação inválida." });
+
+  const simulado = await db.prepare(`
+    SELECT id, ano, titulo, curso, turma, unidade, inicio_em, fim_em, valor_total, num_questoes
+    FROM simulados
+    WHERE id = ?
+  `).get(simuladoId);
+  if (!simulado) return res.status(404).json({ ok: false, msg: "Avaliação não encontrada." });
+
+  const alunos = await db.prepare(`
+    SELECT a.matricula, a.nome, a.serie
+    FROM aluno_ano a
+    WHERE a.ano = ?
+      AND a.serie = ?
+      AND NOT EXISTS (
+        SELECT 1
+        FROM tentativas t
+        WHERE t.simulado_id = ?
+          AND t.${tentativasAlunoCol()} = a.matricula
+          AND t.status = 'enviado'
+      )
+    ORDER BY a.nome
+  `).all(simulado.ano, simulado.turma, simuladoId);
+
+  const exp = Date.now() + (180 * 24 * 60 * 60 * 1000);
+  const rows = (alunos || []).map((aluno) => ({
+    matricula: aluno.matricula,
+    nome: aluno.nome,
+    serie: aluno.serie,
+    correction_token: createPrintedTestToken({
+      v: 1,
+      sid: simulado.id,
+      ano: simulado.ano,
+      mat: String(aluno.matricula || "").trim(),
+      turma: String(simulado.turma || "").trim(),
+      exp,
+    }),
+  }));
+
+  res.json({ ok: true, simulado, alunos: rows });
+});
+
 app.post("/api/admin/simulados", requireLogin, requireAdmin, async (req, res) => {
   const anoAtual = anoSistema(req);
 
@@ -1200,6 +1536,18 @@ app.post("/api/admin/simulados", requireLogin, requireAdmin, async (req, res) =>
   }
   if (!Number.isFinite(val) || val <= 0) {
     return res.status(400).json({ ok: false, msg: "Valor total inválido." });
+  }
+
+  const duplicado = await findDuplicateSimulado({
+    ano: anoAtual,
+    titulo,
+    unidade,
+    turma,
+    inicio_em,
+    fim_em,
+  });
+  if (duplicado) {
+    return res.status(409).json({ ok: false, msg: "Já existe uma avaliação idêntica cadastrada para essa turma e horário." });
   }
 
   const info = await db.prepare(`
@@ -1249,6 +1597,24 @@ app.put("/api/admin/simulados/:id", requireLogin, requireAdmin, async (req, res)
   }
   if (!Number.isFinite(val) || val <= 0) {
     return res.status(400).json({ ok: false, msg: "Valor total inválido." });
+  }
+
+  const atual = await db.prepare(`SELECT ano FROM simulados WHERE id = ?`).get(id);
+  if (!atual) {
+    return res.status(404).json({ ok: false, msg: "Avaliação não encontrada." });
+  }
+
+  const duplicado = await findDuplicateSimulado({
+    ano: atual.ano,
+    titulo,
+    unidade,
+    turma,
+    inicio_em,
+    fim_em,
+    excludeId: id,
+  });
+  if (duplicado) {
+    return res.status(409).json({ ok: false, msg: "Já existe outra avaliação idêntica cadastrada para essa turma e horário." });
   }
 
   await db.prepare(`
@@ -1316,17 +1682,19 @@ app.post("/api/admin/simulados/:id/replicar", requireLogin, requireAdmin, async 
       return res.status(400).json({ ok:false, msg:"Não é permitido replicar uma avaliação sem questões." });
     }
 
-    // (1) evitar duplicidade: mesmo ano + turma + unidade + título
-    const existente = await db.prepare(`
-      SELECT id FROM simulados
-      WHERE ano=? AND turma=? AND unidade=? AND titulo=?
-      LIMIT 1
-    `).get(anoAtual, novaTurma, sim.unidade, sim.titulo);
+    const existente = await findDuplicateSimulado({
+      ano: anoAtual,
+      titulo: sim.titulo,
+      unidade: sim.unidade,
+      turma: novaTurma,
+      inicio_em: sim.inicio_em,
+      fim_em: sim.fim_em,
+    });
 
     if (existente) {
       return res.status(400).json({
         ok:false,
-        msg:"Já existe uma avaliação com o mesmo título e unidade para essa turma no ano atual."
+        msg:"Já existe uma avaliação idêntica para essa turma no mesmo horário."
       });
     }
 
@@ -1404,6 +1772,19 @@ app.post("/api/admin/simulados/:id/reaplicar", requireLogin, async (req, res) =>
 
     const sim = await db.prepare("SELECT * FROM simulados WHERE id=?").get(simuladoId);
     if (!sim) return res.status(404).json({ ok: false, msg: "avaliação não encontrada." });
+
+    const duplicado = await findDuplicateSimulado({
+      ano: sim.ano,
+      titulo: sim.titulo,
+      unidade: sim.unidade,
+      turma: sim.turma,
+      inicio_em,
+      fim_em,
+      excludeId: simuladoId,
+    });
+    if (duplicado) {
+      return res.status(409).json({ ok: false, msg: "Já existe outra avaliação idêntica para essa turma no mesmo horário." });
+    }
 
     await db.prepare(`
       UPDATE simulados
@@ -1590,7 +1971,7 @@ app.post("/api/simulados/:id/questoes/criar", requireLogin, requireStaff, async 
     sim.curso || null,
     sim.turma || null,      // aqui você usa turma como série (1º INFO A etc.)
     sim.unidade || null,
-    imagem_url ? String(imagem_url).trim() : null,
+    normalizePublicImageUrl(imagem_url),
     (disciplina_id !== undefined && disciplina_id !== null && String(disciplina_id).trim() !== "") ? Number(disciplina_id) : null,
     req.session.user.matricula
   );
@@ -1664,6 +2045,13 @@ app.post("/api/disciplinas", requireStaff, async (req, res) => {
       return res.status(400).json({ ok: false, erro: "Informe o nome da disciplina." });
     }
 
+    const existente = await db
+      .prepare(`SELECT id, nome FROM disciplinas WHERE lower(nome) = lower(?) LIMIT 1`)
+      .get(nome);
+    if (existente) {
+      return res.status(409).json({ ok: false, msg: "Disciplina já cadastrada.", id: existente.id });
+    }
+
     // Disciplinas globais: válidas para todas as turmas/cursos
     const info = await db
       .prepare(
@@ -1708,6 +2096,90 @@ function nowSql() {
   const d = new Date();
   const pad = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function simuladoLogicalKey(simulado) {
+  return [
+    Number(simulado?.ano || 0),
+    String(simulado?.titulo || "").trim(),
+    String(simulado?.unidade || "").trim(),
+    String(simulado?.turma || "").trim(),
+    String(simulado?.inicio_em || "").trim(),
+    String(simulado?.fim_em || "").trim(),
+  ].join("||");
+}
+
+async function findDuplicateSimulado({ ano, titulo, unidade, turma, inicio_em, fim_em, excludeId = null }) {
+  const params = [
+    Number(ano || 0),
+    String(titulo || "").trim(),
+    String(unidade || "").trim(),
+    String(turma || "").trim(),
+    String(inicio_em || "").trim(),
+    String(fim_em || "").trim(),
+  ];
+
+  let sql = `
+    SELECT id
+    FROM simulados
+    WHERE ano = ?
+      AND titulo = ?
+      AND unidade = ?
+      AND turma = ?
+      AND inicio_em = ?
+      AND fim_em = ?
+  `;
+
+  if (excludeId) {
+    sql += " AND id <> ?";
+    params.push(Number(excludeId));
+  }
+
+  sql += " ORDER BY id DESC LIMIT 1";
+  return db.prepare(sql).get(...params);
+}
+
+async function findEquivalentSimuladoIds(simulado) {
+  if (!simulado) return [];
+  const rows = await db.prepare(`
+    SELECT id
+    FROM simulados
+    WHERE ano = ?
+      AND titulo = ?
+      AND unidade = ?
+      AND turma = ?
+      AND inicio_em = ?
+      AND fim_em = ?
+    ORDER BY id DESC
+  `).all(
+    Number(simulado.ano || 0),
+    String(simulado.titulo || "").trim(),
+    String(simulado.unidade || "").trim(),
+    String(simulado.turma || "").trim(),
+    String(simulado.inicio_em || "").trim(),
+    String(simulado.fim_em || "").trim()
+  );
+  return (rows || []).map((row) => Number(row.id)).filter(Boolean);
+}
+
+function parseSqlDate(value) {
+  if (!value) return null;
+  const dt = new Date(String(value).replace(" ", "T"));
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+function addDaysSql(value, days) {
+  const dt = parseSqlDate(value);
+  if (!dt) return null;
+  dt.setDate(dt.getDate() + Number(days || 0));
+  return dt;
+}
+
+function toSqlDateTime(value) {
+  const dt = value instanceof Date ? value : parseSqlDate(value);
+  if (!dt) return null;
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`;
 }
 
 function shuffleArray(arr) {
@@ -1773,7 +2245,14 @@ async function finalizeTentativa(tentativaId, motivo) {
 
   return {
     ok: true,
-    tentativa: { id: tentativaId, status: statusFinal, acertos, nota },
+    tentativa: {
+      id: tentativaId,
+      status: statusFinal,
+      acertos,
+      nota,
+      finalizado_em: nowSql(),
+      revisao_liberada_em: toSqlDateTime(addDaysSql(nowSql(), 10)),
+    },
   };
 }
 
@@ -1846,10 +2325,52 @@ app.get('/api/aluno/simulados', requireLogin, async (req, res) => {
         acao: temAndamento ? 'continuar' : (podeIniciar ? 'iniciar' : 'indisponivel'),
         status_simulado: statussimulado,
         pode_iniciar: podeIniciar,
+        _logicalKey: simuladoLogicalKey(s),
       });
     }
 
-    return res.json({ ok: true, rows: out, turma });
+    const grouped = new Map();
+    for (const row of out) {
+      const key = row._logicalKey;
+      const current = grouped.get(key);
+      if (!current) {
+        grouped.set(key, row);
+        continue;
+      }
+
+      const currentPriority =
+        current.tentativa?.status === "em_andamento" ? 4 :
+        current.tentativa?.status === "enviado" ? 3 :
+        current.status_simulado === "Bloqueado" ? 2 : 1;
+      const rowPriority =
+        row.tentativa?.status === "em_andamento" ? 4 :
+        row.tentativa?.status === "enviado" ? 3 :
+        row.status_simulado === "Bloqueado" ? 2 : 1;
+
+      if (rowPriority > currentPriority || (rowPriority === currentPriority && Number(row.id) > Number(current.id))) {
+        grouped.set(key, row);
+      }
+    }
+
+    const deduped = Array.from(grouped.values())
+      .map(({ _logicalKey, ...row }) => {
+        if (row.tentativa?.status === "enviado") {
+          return {
+            ...row,
+            acao: "indisponivel",
+            pode_iniciar: false,
+            status_simulado: "Concluído",
+          };
+        }
+        return row;
+      })
+      .sort((a, b) => {
+        const byStart = String(b.inicio_em || "").localeCompare(String(a.inicio_em || ""));
+        if (byStart !== 0) return byStart;
+        return Number(b.id || 0) - Number(a.id || 0);
+      });
+
+    return res.json({ ok: true, rows: deduped, turma });
   } catch (e) {
     console.error('ERRO /api/aluno/simulados:', e);
     return res.status(500).json({ ok: false, msg: 'Erro ao carregar avaliações.' });
@@ -1936,14 +2457,55 @@ app.post('/api/aluno/simulados/:id/iniciar', requireLogin, async (req, res) => {
       return res.status(400).json({ ok: false, msg: 'avaliação fora do horário agendado.' });
     }
 
+    const equivalentIds = await findEquivalentSimuladoIds(simulado);
+    const ids = equivalentIds.length ? equivalentIds : [simuladoId];
+    const idsSql = ids.map((_, index) => `$${index + 1}`).join(", ");
+
+    const bloqueadoGrupo = await db.prepare(`
+      SELECT simulado_id
+      FROM tentativas
+      WHERE simulado_id IN (${idsSql})
+        AND ${tentativasAlunoCol()} = $${ids.length + 1}
+        AND bloqueado = 1
+        AND liberado_em IS NULL
+      ORDER BY id DESC
+      LIMIT 1
+    `).get(...ids, matricula);
+
+    if (bloqueadoGrupo) {
+      return res.status(403).json({
+        ok: false,
+        error: "simulado_BLOQUEADO",
+        msg: "Você está bloqueado nesta avaliação. Aguarde liberação do professor."
+      });
+    }
+
+    const jaEnviadoGrupo = await db.prepare(`
+      SELECT id
+      FROM tentativas
+      WHERE simulado_id IN (${idsSql})
+        AND ${tentativasAlunoCol()} = $${ids.length + 1}
+        AND status = 'enviado'
+      ORDER BY id DESC
+      LIMIT 1
+    `).get(...ids, matricula);
+
+    if (jaEnviadoGrupo) {
+      return res.status(409).json({
+        ok: false,
+        error: "simulado_JA_CONCLUIDO",
+        msg: "Você já concluiu esta avaliação e não pode refazer."
+      });
+    }
+
     // ✅ Se já existe tentativa em andamento e dentro do tempo: continuar
     const existente = await db.prepare(`
       SELECT *
       FROM tentativas
-      WHERE simulado_id = ? AND ${tentativasAlunoCol()} = ?
+      WHERE simulado_id IN (${idsSql}) AND ${tentativasAlunoCol()} = $${ids.length + 1}
       ORDER BY id DESC
       LIMIT 1
-    `).get(simuladoId, matricula);
+    `).get(...ids, matricula);
 
     if (existente && existente.status === 'em_andamento') {
       if (agora > existente.termina_em) {
@@ -2205,6 +2767,126 @@ app.post('/api/aluno/tentativas/:id/enviar', requireLogin, async (req, res) => {
   return res.json(fin);
 });
 
+app.post("/api/admin/printed-tests/resolve", requireLogin, requireAdminOrProfessor, async (req, res) => {
+  const token = String(req.body?.token || "").trim();
+  const parsed = parsePrintedTestToken(token);
+  if (!parsed?.sid || !parsed?.mat) {
+    return res.status(400).json({ ok: false, msg: "Código da prova impressa inválido." });
+  }
+
+  const simulado = await db.prepare(`
+    SELECT id, ano, titulo, curso, turma, unidade, valor_total, num_questoes
+    FROM simulados
+    WHERE id = ?
+  `).get(Number(parsed.sid));
+  if (!simulado) return res.status(404).json({ ok: false, msg: "Avaliação não encontrada." });
+
+  const aluno = await db.prepare(`
+    SELECT matricula, nome, serie
+    FROM aluno_ano
+    WHERE ano = ? AND matricula = ?
+  `).get(simulado.ano, String(parsed.mat).trim());
+  if (!aluno) return res.status(404).json({ ok: false, msg: "Aluno não encontrado para esta avaliação." });
+
+  const questoes = await db.prepare(`
+    SELECT sq.ordem, q.id, q.correta
+    FROM simulado_questoes sq
+    JOIN questoes q ON q.id = sq.questao_id
+    WHERE sq.simulado_id = ?
+    ORDER BY sq.ordem ASC
+  `).all(simulado.id);
+
+  res.json({
+    ok: true,
+    simulado,
+    aluno,
+    total_questoes: questoes.length,
+    questoes: (questoes || []).map((q) => ({ ordem: q.ordem, questao_id: q.id })),
+  });
+});
+
+app.post("/api/admin/printed-tests/corrigir", requireLogin, requireAdminOrProfessor, async (req, res) => {
+  const token = String(req.body?.token || "").trim();
+  const answers = req.body?.answers && typeof req.body.answers === "object" ? req.body.answers : null;
+  const parsed = parsePrintedTestToken(token);
+  if (!parsed?.sid || !parsed?.mat) {
+    return res.status(400).json({ ok: false, msg: "Código da prova impressa inválido." });
+  }
+  if (!answers) {
+    return res.status(400).json({ ok: false, msg: "Respostas não informadas." });
+  }
+
+  const simulado = await db.prepare(`
+    SELECT id, ano, turma, duracao_min
+    FROM simulados
+    WHERE id = ?
+  `).get(Number(parsed.sid));
+  if (!simulado) return res.status(404).json({ ok: false, msg: "Avaliação não encontrada." });
+
+  const alunoMatricula = String(parsed.mat).trim();
+  const aluno = await db.prepare(`
+    SELECT matricula, nome, serie
+    FROM aluno_ano
+    WHERE ano = ? AND matricula = ?
+  `).get(simulado.ano, alunoMatricula);
+  if (!aluno) return res.status(404).json({ ok: false, msg: "Aluno não encontrado." });
+
+  const existente = await db.prepare(`
+    SELECT id
+    FROM tentativas
+    WHERE simulado_id = ? AND ${tentativasAlunoCol()} = ? AND status = 'enviado'
+    LIMIT 1
+  `).get(simulado.id, alunoMatricula);
+  if (existente) {
+    return res.status(409).json({ ok: false, msg: "Esta prova já foi corrigida/enviada para este aluno." });
+  }
+
+  const questoes = await db.prepare(`
+    SELECT sq.ordem, q.id, q.correta
+    FROM simulado_questoes sq
+    JOIN questoes q ON q.id = sq.questao_id
+    WHERE sq.simulado_id = ?
+    ORDER BY sq.ordem ASC
+  `).all(simulado.id);
+  if (!questoes.length) {
+    return res.status(400).json({ ok: false, msg: "A avaliação não possui questões." });
+  }
+
+  const faltando = questoes.find((q) => {
+    const marcada = String(answers[String(q.ordem)] || "").trim().toUpperCase();
+    return !["A", "B", "C", "D", "E"].includes(marcada);
+  });
+  if (faltando) {
+    return res.status(400).json({ ok: false, msg: `Resposta inválida ou ausente na questão ${faltando.ordem}.` });
+  }
+
+  const agora = nowSql();
+  const terminaEm = agora;
+  const ordemJson = JSON.stringify(questoes.map((q) => q.id));
+  const tentativaInfo = await insertTentativa(simulado.id, alunoMatricula, terminaEm, ordemJson, agora);
+  const tentativaId = Number(tentativaInfo?.id || 0);
+  if (!tentativaId) {
+    return res.status(500).json({ ok: false, msg: "Não foi possível registrar a correção." });
+  }
+
+  for (const q of questoes) {
+    const marcada = String(answers[String(q.ordem)] || "").trim().toUpperCase();
+    const correta = marcada === String(q.correta || "").trim().toUpperCase() ? 1 : 0;
+    await db.prepare(`
+      INSERT INTO tentativa_respostas (tentativa_id, questao_id, ordem, marcada, correta)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(tentativaId, q.id, q.ordem, marcada, correta);
+  }
+
+  const fin = await finalizeTentativa(tentativaId, "envio");
+  audit(req, "printed_test.grade", { simulado_id: simulado.id, aluno_matricula: alunoMatricula, tentativa_id: tentativaId });
+  return res.json({
+    ok: true,
+    tentativa: fin.tentativa,
+    aluno: { matricula: aluno.matricula, nome: aluno.nome, serie: aluno.serie },
+  });
+});
+
 // Acertos por disciplina (resultado do aluno)
 app.get('/api/aluno/tentativas/:id/disciplinas', requireLogin, async (req, res) => {
   try {
@@ -2240,6 +2922,116 @@ app.get('/api/aluno/tentativas/:id/disciplinas', requireLogin, async (req, res) 
   }
 });
 
+app.get('/api/aluno/tentativas/:id/revisao', requireLogin, async (req, res) => {
+  try {
+    if (req.session.user.perfil !== 'aluno') {
+      return res.status(403).json({ ok: false, msg: 'Sem permissão' });
+    }
+
+    const tentativaId = Number(req.params.id);
+    const matricula = req.session.user.matricula;
+
+    const tentativa = await db.prepare(`
+      SELECT
+        t.*,
+        s.titulo,
+        s.unidade,
+        s.curso,
+        s.turma,
+        s.inicio_em AS simulado_inicio_em,
+        s.fim_em AS simulado_fim_em,
+        s.valor_total,
+        s.num_questoes
+      FROM tentativas t
+      JOIN simulados s ON s.id = t.simulado_id
+      WHERE t.id = ? AND t.${tentativasAlunoCol()} = ?
+    `).get(tentativaId, matricula);
+
+    if (!tentativa) {
+      return res.status(404).json({ ok: false, msg: 'Tentativa não encontrada.' });
+    }
+
+    if (tentativa.status === 'em_andamento') {
+      return res.status(400).json({ ok: false, msg: 'A avaliação ainda está em andamento.' });
+    }
+
+    const realizadoEm = tentativa.finalizado_em || tentativa.iniciado_em;
+    const liberadoEmDate = addDaysSql(realizadoEm, 10);
+    const liberadoEm = toSqlDateTime(liberadoEmDate);
+    if (!liberadoEmDate) {
+      return res.status(400).json({ ok: false, msg: 'Data da tentativa inválida.' });
+    }
+
+    if (new Date() < liberadoEmDate) {
+      return res.status(403).json({
+        ok: false,
+        msg: `A revisão desta avaliação será liberada em ${liberadoEm}.`,
+        revisao_liberada_em: liberadoEm,
+      });
+    }
+
+    const ordem = JSON.parse(tentativa.ordem_json || '[]');
+    const questoesOrdenadas = [];
+    for (let index = 0; index < ordem.length; index += 1) {
+      const questaoId = Number(ordem[index]);
+      const q = await db.prepare(`
+        SELECT
+          q.id,
+          q.enunciado,
+          q.alternativa_a,
+          q.alternativa_b,
+          q.alternativa_c,
+          q.alternativa_d,
+          q.alternativa_e,
+          q.correta,
+          q.imagem_url,
+          q.materia,
+          d.nome AS disciplina_nome,
+          tr.marcada,
+          tr.correta AS acertou
+        FROM questoes q
+        LEFT JOIN disciplinas d ON d.id = q.disciplina_id
+        LEFT JOIN tentativa_respostas tr
+          ON tr.questao_id = q.id
+         AND tr.tentativa_id = ?
+        WHERE q.id = ?
+      `).get(tentativaId, questaoId);
+
+      if (q) {
+        questoesOrdenadas.push({
+          ...q,
+          ordem: index + 1,
+        });
+      }
+    }
+
+    return res.json({
+      ok: true,
+      tentativa: {
+        id: tentativa.id,
+        simulado_id: tentativa.simulado_id,
+        status: tentativa.status,
+        titulo: tentativa.titulo,
+        unidade: tentativa.unidade,
+        curso: tentativa.curso,
+        turma: tentativa.turma,
+        simulado_inicio_em: tentativa.simulado_inicio_em,
+        simulado_fim_em: tentativa.simulado_fim_em,
+        realizado_em: realizadoEm,
+        revisao_liberada_em: liberadoEm,
+        acertos: Number(tentativa.acertos || 0),
+        nota: Number(tentativa.nota || 0),
+        valor_total: Number(tentativa.valor_total || 0),
+        total: Number(tentativa.num_questoes || questoesOrdenadas.length || 0),
+      },
+      questoes: questoesOrdenadas,
+    });
+  } catch (e) {
+    console.error('Erro /api/aluno/tentativas/:id/revisao:', e);
+    return res.status(500).json({ ok: false, msg: 'Erro ao carregar revisão da avaliação.' });
+  }
+});
+
 // ==============================
 // ALUNO — RESULTADOS (histórico)
 // ==============================
@@ -2255,6 +3047,7 @@ app.get('/api/aluno/resultados', requireLogin, async (req, res) => {
 
     const sql = `
       SELECT
+        t.id,
         s.titulo,
         s.unidade,
         COALESCE(t.finalizado_em, t.iniciado_em) as realizado_em,
@@ -2264,12 +3057,21 @@ app.get('/api/aluno/resultados', requireLogin, async (req, res) => {
       FROM tentativas t
       JOIN simulados s ON s.id = t.simulado_id
       WHERE t.${tentativasAlunoCol()} = ?
-        AND t.status = 'enviado'
+        AND t.status <> 'em_andamento'
       ORDER BY realizado_em DESC
     `;
 
     const rows = await db.prepare(sql).all(matricula);
-    return res.json({ ok: true, rows });
+    const out = (rows || []).map((row) => {
+      const revisaoLiberadaEm = toSqlDateTime(addDaysSql(row.realizado_em, 10));
+      const liberado = revisaoLiberadaEm ? (new Date() >= parseSqlDate(revisaoLiberadaEm)) : false;
+      return {
+        ...row,
+        revisao_liberada: liberado,
+        revisao_liberada_em: revisaoLiberadaEm,
+      };
+    });
+    return res.json({ ok: true, rows: out });
   } catch (e) {
     console.error('Erro /api/aluno/resultados:', e);
     return res.status(500).json({ ok: false, msg: 'Erro ao carregar resultados.' });
@@ -2448,12 +3250,20 @@ app.get("/api/admin/relatorios/comparativo-series", requireLogin, requireAdminOr
     if (req.user.perfil !== "admin" && req.user.perfil !== "professor") {
       return res.status(403).json({ ok: false, msg: "Acesso negado." });
     }
-
+  
     const ano = Number(req.query.ano || anoSistema(req));
-    const serie = String(req.query.serie || "").trim(); // "1", "2", "3" ou "" (todas)
-
-    const whereSerie = serie ? ` AND a.serie LIKE ? ` : "";
-    const params = serie ? [ano, ano, `${serie}%`] : [ano, ano];
+    const serie = String(req.query.serie || "").trim();
+    const unidade = String(req.query.unidade || "").trim();
+    let where = "";
+    const params = [ano, ano];
+    if (serie) {
+      where += ` AND a.serie = ? `;
+      params.push(serie);
+    }
+    if (unidade) {
+      where += ` AND s.unidade = ? `;
+      params.push(unidade);
+    }
 
     const rows = await db.prepare(`
       SELECT
@@ -2468,7 +3278,7 @@ app.get("/api/admin/relatorios/comparativo-series", requireLogin, requireAdminOr
         ON s.id = t.simulado_id
        AND s.ano = ?
       WHERE t.status = 'enviado'
-      ${whereSerie}
+      ${where}
       GROUP BY a.serie
       ORDER BY a.serie
     `).all(...params);
@@ -2538,8 +3348,8 @@ app.get("/api/admin/relatorios/ranking", requireLogin, requireAdminOrProfessor, 
     const params = [ano, ano];
     let where = "WHERE t.status = 'enviado'";
     if (serie) {
-      where += " AND a.serie LIKE ?";
-      params.push(`${serie}%`);
+      where += " AND a.serie = ?";
+      params.push(serie);
     }
     if (unidade) {
       where += " AND s.unidade = ?";
@@ -2676,7 +3486,8 @@ function scheduleBackup() {
   };
 
   if (runOnStart) {
-    runBackup();
+    const startupDelay = Math.max(0, Number(process.env.BACKUP_START_DELAY_MS || 120000));
+    setTimeout(runBackup, startupDelay);
   }
 
   const now = new Date();

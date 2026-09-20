@@ -57,6 +57,62 @@ function escapeHtml(str) {
     .replace(/'/g, "&#039;");
 }
 
+function hasValidImageUrl(value) {
+  return !!normalizeImageUrl(value, { allowObjectUrl: true });
+}
+
+function normalizeImageUrl(value, { allowObjectUrl = false } = {}) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+
+  const lowered = raw.toLowerCase();
+  if (lowered === "null" || lowered === "undefined") return "";
+  if (lowered.startsWith("blob:") || lowered.startsWith("data:")) {
+    return allowObjectUrl ? raw : "";
+  }
+
+  const slashed = raw.replace(/\\/g, "/");
+  const withoutDotPrefix = slashed.replace(/^\.\/+/, "");
+
+  if (/^https?:\/\//i.test(withoutDotPrefix)) {
+    try {
+      const parsed = new URL(withoutDotPrefix);
+      const pathname = parsed.pathname.replace(/\\/g, "/");
+      if (pathname.startsWith("/uploads/") || pathname.startsWith("/assets/")) {
+        return `${pathname}${parsed.search}${parsed.hash}`;
+      }
+      return withoutDotPrefix;
+    } catch (_) {
+      return "";
+    }
+  }
+
+  const publicMatch = withoutDotPrefix.match(/(?:^|\/)public\/(uploads|assets)\/(.+)$/i);
+  if (publicMatch) {
+    return `/${publicMatch[1].toLowerCase()}/${publicMatch[2]}`;
+  }
+  if (/^(uploads|assets)\//i.test(withoutDotPrefix)) {
+    return `/${withoutDotPrefix}`;
+  }
+  if (/^\/(uploads|assets)\//i.test(withoutDotPrefix)) {
+    return withoutDotPrefix;
+  }
+
+  return "";
+}
+
+function formatQuestionText(str) {
+  const normalized = String(str ?? "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/\s+((?:[IVXLCDM]{1,6})\.)\s+/g, "\n$1 ");
+
+  return normalized
+    .split("\n")
+    .map((line) => escapeHtml(line.trim()))
+    .join("<br>");
+}
+
 function fmtDataBr(dataStr){
   if (!dataStr) return "-";
   const s = String(dataStr).slice(0,10);
@@ -92,6 +148,8 @@ function iconSvg(name) {
       return `<svg viewBox="0 0 24 24"><path d="M9 9h10v10H9z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 5h10v10H5z" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
     case "open":
       return `<svg viewBox="0 0 24 24"><path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
+    case "print":
+      return `<svg viewBox="0 0 24 24"><path d="M7 8V4h10v4" fill="none" stroke="currentColor" stroke-width="2"/><rect x="5" y="9" width="14" height="7" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 14h8v6H8z" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
     case "add":
       return `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
     case "home":
@@ -106,6 +164,8 @@ function iconSvg(name) {
       return `<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
     case "charts":
       return `<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V6M16 20v-4M22 20H2" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
+    case "chat":
+      return `<svg viewBox="0 0 24 24"><path d="M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 3v-3H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
     case "releases":
       return `<svg viewBox="0 0 24 24"><path d="M7 8h10M7 12h10M7 16h6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 4h14v16H5z" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
     case "profile":
@@ -278,6 +338,7 @@ function clearSessaoCache() {
   sessionStorage.removeItem(PERFIL_OK_KEY);
 }
 
+
 // Busca sessão real no servidor e atualiza cache
   async function ensureSession({ redirect = true } = {}) {
     const me = await api("/api/me");
@@ -345,11 +406,17 @@ function renderHeader(perfil) {
   if (perfil === "admin") {
     links = isApp ? `
       ${navLink("Início", homeLink, "home")}
+      ${navLink("Questões", "questoes.html", "evaluations")}
       ${navLink("Usuários", "usuarios-tipos.html", "users")}
       <a href="solicitacoes-senha.html" class="nav-link-badge">
         <span class="nav-link-icon" aria-hidden="true">${iconSvg("requests")}</span>
         <span>Solicitações</span>
         <span class="nav-badge" id="solicitacoesNavCount" style="display:none;">0</span>
+      </a>
+      <a href="chat-professores.html" class="nav-link-badge">
+        <span class="nav-link-icon" aria-hidden="true">${iconSvg("chat")}</span>
+        <span>Chat</span>
+        <span class="nav-badge" id="chatNavCount" style="display:none;">0</span>
       </a>
       ${navLink("Avaliações", "simulados-criar.html", "evaluations")}
       ${navLink("Resultados", "resultados.html", "results")}
@@ -361,11 +428,16 @@ function renderHeader(perfil) {
       </a>
     ` : `
       ${desktopLink("Início", homeLink)}
+      ${desktopLink("Questões", "questoes.html")}
       ${desktopLink("Usuários", "usuarios-tipos.html")}
       <a href="solicitacoes-senha.html" class="nav-link-badge">Solicitações
         <span class="nav-badge" id="solicitacoesNavCount" style="display:none;">0</span>
       </a>
-      ${desktopLink("Avaliações", "simulados-criar.html")}
+        <a href="chat-professores.html" class="nav-link-badge">Chat
+          <span class="nav-badge" id="chatNavCount" style="display:none;">0</span>
+        </a>
+        ${desktopLink("Correção impressa", "correcao-impressa.html")}
+        ${desktopLink("Avaliações", "simulados-criar.html")}
       ${desktopLink("Resultados", "resultados.html")}
       ${desktopLink("Gráficos", "graficos.html")}
       <a href="liberacoes.html" class="nav-link-badge">Liberações
@@ -376,7 +448,14 @@ function renderHeader(perfil) {
   } else if (perfil === "professor") {
     links = isApp ? `
       ${navLink("Início", homeLink, "home")}
-      ${navLink("Avaliações", "simulados-criar.html", "evaluations")}
+      ${navLink("Questões", "questoes.html", "evaluations")}
+        <a href="chat-professores.html" class="nav-link-badge">
+          <span class="nav-link-icon" aria-hidden="true">${iconSvg("chat")}</span>
+          <span>Chat</span>
+          <span class="nav-badge" id="chatNavCount" style="display:none;">0</span>
+        </a>
+        ${navLink("Correção impressa", "correcao-impressa.html", "results")}
+        ${navLink("Avaliações", "simulados-criar.html", "evaluations")}
       ${navLink("Resultados", "resultados.html", "results")}
       ${navLink("Gráficos", "graficos.html", "charts")}
       ${navLink("Alunos", "alunos.html", "students")}
@@ -387,7 +466,12 @@ function renderHeader(perfil) {
       </a>
     ` : `
       ${desktopLink("Início", homeLink)}
-      ${desktopLink("Avaliações", "simulados-criar.html")}
+      ${desktopLink("Questões", "questoes.html")}
+        <a href="chat-professores.html" class="nav-link-badge">Chat
+          <span class="nav-badge" id="chatNavCount" style="display:none;">0</span>
+        </a>
+        ${desktopLink("Correção impressa", "correcao-impressa.html")}
+        ${desktopLink("Avaliações", "simulados-criar.html")}
       ${desktopLink("Resultados", "resultados.html")}
       ${desktopLink("Gráficos", "graficos.html")}
       ${desktopLink("Alunos", "alunos.html")}
@@ -496,6 +580,7 @@ function renderHeader(perfil) {
   }
     if (perfil === "admin" || perfil === "professor") {
       atualizarLiberacoesBadge();
+      atualizarChatBadge();
     }
     if (perfil === "admin") {
       atualizarSolicitacoesBadge();
@@ -548,6 +633,21 @@ function renderHeader(perfil) {
     }
   }
 
+  async function atualizarChatBadge() {
+    try {
+      const r = await api("/api/staff-chat/unread");
+      const total = Number(r.total || 0);
+      const elNav = document.getElementById("chatNavCount");
+      if (elNav) {
+        elNav.textContent = String(total);
+        elNav.style.display = total > 0 ? "inline-flex" : "none";
+      }
+    } catch (_) {
+      const elNav = document.getElementById("chatNavCount");
+      if (elNav) elNav.style.display = "none";
+    }
+  }
+
   function startBadgeRefresh(perfil) {
     if (window._avaliaBadgeTimer) {
       clearInterval(window._avaliaBadgeTimer);
@@ -555,6 +655,7 @@ function renderHeader(perfil) {
     window._avaliaBadgeTimer = setInterval(() => {
       if (perfil === "admin" || perfil === "professor") {
         atualizarLiberacoesBadge();
+        atualizarChatBadge();
       }
       if (perfil === "admin") {
         atualizarSolicitacoesBadge();
@@ -751,11 +852,12 @@ async function initSolicitacoesSenha() {
   }
 
   renderHeader(s.perfil);
-  renderActionLegend([
-    { label: "Abrir", icon: "open" },
-    { label: "Editar", icon: "edit" },
-    { label: "Replicar", icon: "copy" },
-    { label: "Reaplicar", icon: "reset" },
+    renderActionLegend([
+      { label: "Abrir", icon: "open" },
+      { label: "Imprimir", icon: "print" },
+      { label: "Editar", icon: "edit" },
+      { label: "Replicar", icon: "copy" },
+      { label: "Reaplicar", icon: "reset" },
     { label: "Excluir", icon: "trash" }
   ], document.querySelector(".panel-body"), ".alunos-topbar", "before");
   renderActionLegend([
@@ -986,11 +1088,40 @@ async function initDashboard() {
         <div class="card-title">Avaliações</div>
         <div class="card-desc">Criar e organizar avaliações</div>
       </div>
-        <div class="card card--tone-3" onclick="window.location.href='resultados.html'">
+        <div class="card card--tone-3" onclick="window.location.href='questoes.html'">
         <div class="card-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" class="icon">
-            <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+            <path d="M8 4h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
+            <path d="M9 8h6M9 12h6M9 16h4" />
           </svg>
+        </div>
+        <div class="card-title">Banco de questões</div>
+        <div class="card-desc">Cadastrar e organizar questões</div>
+      </div>
+        <div class="card card--tone-5" onclick="window.location.href='chat-professores.html'">
+          <div class="card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="icon">
+              <path d="M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 3v-3H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" />
+            </svg>
+          </div>
+          <div class="card-title">Chat interno</div>
+          <div class="card-desc">Trocar informações entre professores</div>
+        </div>
+        <div class="card card--tone-2" onclick="window.location.href='correcao-impressa.html'">
+          <div class="card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="icon">
+              <path d="M7 3h10a2 2 0 0 1 2 2v14l-3-2-3 2-3-2-3 2V5a2 2 0 0 1 2-2Z" />
+              <path d="M9 8h6M9 12h6" />
+            </svg>
+          </div>
+          <div class="card-title">Correção impressa</div>
+          <div class="card-desc">Corrigir prova pelo QR code</div>
+        </div>
+          <div class="card card--tone-3" onclick="window.location.href='resultados.html'">
+          <div class="card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="icon">
+              <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+            </svg>
         </div>
         <div class="card-title">Resultados</div>
         <div class="card-desc">Painel de desempenho e relatórios</div>
@@ -1051,11 +1182,40 @@ async function initDashboard() {
         <div class="card-title">Avaliações</div>
         <div class="card-desc">Acessar avaliações disponíveis</div>
       </div>
-      <div class="card card--tone-2" onclick="window.location.href='resultados.html'">
+      <div class="card card--tone-3" onclick="window.location.href='questoes.html'">
         <div class="card-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" class="icon">
-            <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+            <path d="M8 4h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
+            <path d="M9 8h6M9 12h6M9 16h4" />
           </svg>
+        </div>
+        <div class="card-title">Banco de questões</div>
+        <div class="card-desc">Cadastrar e organizar questões</div>
+      </div>
+        <div class="card card--tone-5" onclick="window.location.href='chat-professores.html'">
+          <div class="card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="icon">
+              <path d="M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 3v-3H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" />
+            </svg>
+          </div>
+          <div class="card-title">Chat interno</div>
+          <div class="card-desc">Trocar informações entre professores</div>
+        </div>
+        <div class="card card--tone-2" onclick="window.location.href='correcao-impressa.html'">
+          <div class="card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="icon">
+              <path d="M7 3h10a2 2 0 0 1 2 2v14l-3-2-3 2-3-2-3 2V5a2 2 0 0 1 2-2Z" />
+              <path d="M9 8h6M9 12h6" />
+            </svg>
+          </div>
+          <div class="card-title">Correção impressa</div>
+          <div class="card-desc">Corrigir prova pelo QR code</div>
+        </div>
+        <div class="card card--tone-2" onclick="window.location.href='resultados.html'">
+          <div class="card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="icon">
+              <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+            </svg>
         </div>
         <div class="card-title">Resultados</div>
         <div class="card-desc">Ver resultados de todas as turmas</div>
@@ -1115,13 +1275,14 @@ async function initDashboard() {
         <div class="card-desc">Ver provas liberadas</div>
       </div>
         <div class="card card--tone-2" onclick="window.location.href='resultados.html'">
+          <span class="badge-count" id="revisoesCount" style="display:none;">0</span>
           <div class="card-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" class="icon">
               <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
             </svg>
           </div>
           <div class="card-title">Meu Resultado</div>
-          <div class="card-desc">Consultar minha nota</div>
+          <div class="card-desc" id="revisoesDesc">Consultar minha nota e revisões</div>
         </div>
         <div class="card card--tone-6" onclick="window.location.href='perfil.html'">
           <div class="card-icon" aria-hidden="true">
@@ -1134,6 +1295,7 @@ async function initDashboard() {
           <div class="card-desc">Atualizar dados pessoais</div>
         </div>
       `;
+      await atualizarRevisoesBadgeAluno();
     }
 
     if (s.perfil === "admin" || s.perfil === "professor") {
@@ -1144,6 +1306,269 @@ async function initDashboard() {
       startOnlineAlunosRefresh();
     }
   }
+
+async function initStaffChat() {
+  const s = await ensureSession({ redirect: true });
+  if (!s) return;
+  if (s.perfil !== "admin" && s.perfil !== "professor") {
+    return window.location.href = "dashboard.html";
+  }
+
+  renderHeader(s.perfil);
+
+  const channelList = $("chatChannels");
+  const messagesWrap = $("chatMessages");
+  const channelTitle = $("chatChannelTitle");
+  const channelDesc = $("chatChannelDesc");
+  const presenceList = $("chatPresenceList");
+  const presenceSummary = $("chatPresenceSummary");
+  const form = $("chatForm");
+  const input = $("chatInput");
+  const status = $("chatStatus");
+  const empty = $("chatEmpty");
+  const btnSend = $("chatSend");
+
+  if (!channelList || !messagesWrap || !form || !input) return;
+
+  const state = {
+    channel: "geral",
+    timer: null,
+    sending: false,
+  };
+
+  async function marcarChatComoVisto(lastAt) {
+    await api("/api/staff-chat/seen", {
+      method: "POST",
+      body: { seen_at: lastAt || new Date().toISOString() }
+    });
+    const elNav = document.getElementById("chatNavCount");
+    if (elNav) {
+      elNav.textContent = "0";
+      elNav.style.display = "none";
+    }
+  }
+
+  function setStatus(msg) {
+    if (status) status.textContent = msg || "";
+  }
+
+  function formatMessageTime(value) {
+    const raw = fmtDataHoraBr(value || "");
+    return raw === "-" ? "" : raw;
+  }
+
+  function formatPresenceTime(value) {
+    const raw = fmtDataHoraBr(value || "");
+    return raw === "-" ? "Sem atividade recente" : raw;
+  }
+
+  function renderChannels(channels) {
+    const rows = Array.isArray(channels) ? channels : [];
+    channelList.innerHTML = rows.map((channel) => {
+      const active = channel.id === state.channel ? "is-active" : "";
+      const lastAt = channel.last_at ? formatMessageTime(channel.last_at) : "Sem mensagens";
+      return `
+        <button type="button" class="chat-channel ${active}" data-channel="${channel.id}">
+          <span class="chat-channel-name">${escapeHtml(channel.nome)}</span>
+          <span class="chat-channel-meta">${escapeHtml(channel.descricao || "")}</span>
+          <span class="chat-channel-foot">
+            <span>${escapeHtml(lastAt)}</span>
+            <span class="chat-channel-count">${Number(channel.total || 0)}</span>
+          </span>
+        </button>
+      `;
+    }).join("");
+  }
+
+  function renderMessages(messages) {
+    const rows = Array.isArray(messages) ? messages : [];
+    if (!rows.length) {
+      messagesWrap.innerHTML = `
+        <div class="chat-empty">
+          <strong>Nenhuma mensagem ainda.</strong>
+          <span>Use o campo abaixo para iniciar a conversa.</span>
+        </div>
+      `;
+      return;
+    }
+    messagesWrap.innerHTML = rows.map((msg) => {
+      const own = String(msg.author_matricula || "").trim() === String(s.matricula || "").trim();
+      const canDelete = s.perfil === "admin" || own;
+      return `
+        <article class="chat-message ${own ? "is-own" : ""}">
+          <div class="chat-message-head">
+            <div>
+              <strong>${escapeHtml(msg.author_nome || msg.author_matricula || "Usuário")}</strong>
+              <span class="chat-message-role">${escapeHtml(String(msg.author_perfil || "").toUpperCase())}</span>
+            </div>
+            <div class="chat-message-tools">
+              <time>${escapeHtml(formatMessageTime(msg.created_at))}</time>
+              ${canDelete ? `<button type="button" class="btn-sm btn-neutral" data-del-msg="${msg.id}">Excluir</button>` : ""}
+            </div>
+          </div>
+          <div class="chat-message-body">${formatQuestionText(msg.body || "")}</div>
+        </article>
+      `;
+    }).join("");
+    messagesWrap.scrollTop = messagesWrap.scrollHeight;
+  }
+
+  function renderPresence(rows, minutes) {
+    if (!presenceList) return;
+    const items = Array.isArray(rows) ? rows : [];
+    const onlineCount = items.filter((row) => !!row.online).length;
+    const offlineCount = Math.max(0, items.length - onlineCount);
+    if (presenceSummary) {
+      presenceSummary.textContent = `Online: ${onlineCount} | Offline: ${offlineCount}`;
+    }
+    if (!items.length) {
+      presenceList.innerHTML = `<div class="chat-presence-empty">Nenhum professor ou administrador cadastrado.</div>`;
+      return;
+    }
+    presenceList.innerHTML = items.map((row) => {
+      const own = String(row.matricula || "").trim() === String(s.matricula || "").trim();
+      const statusClass = row.online ? "is-online" : "is-offline";
+      const statusLabel = row.online ? "Online" : "Offline";
+      const roleLabel = String(row.perfil || "").trim().toLowerCase() === "admin" ? "ADMIN" : "PROFESSOR";
+      const meta = row.online
+        ? `Ativo nos últimos ${Number(minutes || 5)} min`
+        : `Último acesso: ${escapeHtml(formatPresenceTime(row.last_activity))}`;
+      return `
+        <article class="chat-presence-item">
+          <div class="chat-presence-row">
+            <div>
+              <div class="chat-presence-name ${own ? "is-self" : ""}">${escapeHtml(row.nome || row.matricula || "Usuário")}</div>
+              <div class="chat-presence-role">${roleLabel}</div>
+            </div>
+            <div class="chat-presence-status ${statusClass}">
+              <span class="chat-presence-dot"></span>
+              <span>${statusLabel}</span>
+            </div>
+          </div>
+          <div class="chat-presence-meta">${meta}</div>
+        </article>
+      `;
+    }).join("");
+  }
+
+  async function carregarCanais() {
+    const data = await api("/api/staff-chat/channels");
+    const channels = data.channels || [];
+    if (!channels.some((item) => item.id === state.channel) && channels[0]) {
+      state.channel = channels[0].id;
+    }
+    const atual = channels.find((item) => item.id === state.channel);
+    if (channelTitle) channelTitle.textContent = atual?.nome || "Chat interno";
+    if (channelDesc) channelDesc.textContent = atual?.descricao || "";
+    renderChannels(channels);
+  }
+
+  async function carregarMensagens() {
+    const data = await api(`/api/staff-chat/messages?channel=${encodeURIComponent(state.channel)}&limit=80`);
+    const messages = data.messages || [];
+    renderMessages(messages);
+    const lastAt = messages.length ? messages[messages.length - 1].created_at : new Date().toISOString();
+    await marcarChatComoVisto(lastAt);
+    setStatus(`Atualizado em ${fmtDataHoraBr(new Date().toISOString())}`);
+  }
+
+  async function carregarPresenca() {
+    const data = await api("/api/staff-chat/staff-presence?minutes=5");
+    renderPresence(data.rows || [], data.minutes || 5);
+  }
+
+  async function recarregarTudo() {
+    await carregarCanais();
+    await Promise.all([
+      carregarMensagens(),
+      carregarPresenca()
+    ]);
+  }
+
+  async function enviarMensagem(event) {
+    event.preventDefault();
+    if (state.sending) return;
+    const body = String(input.value || "").trim();
+    if (!body) return;
+
+    state.sending = true;
+    if (btnSend) btnSend.disabled = true;
+    try {
+      await api("/api/staff-chat/messages", {
+        method: "POST",
+        body: { channel: state.channel, body }
+      });
+      input.value = "";
+      await recarregarTudo();
+      await marcarChatComoVisto(new Date().toISOString());
+    } catch (e) {
+      alert(e.message || "Erro ao enviar mensagem.");
+    } finally {
+      state.sending = false;
+      if (btnSend) btnSend.disabled = false;
+      input.focus();
+    }
+  }
+
+  channelList.addEventListener("click", async (event) => {
+    const btn = event.target.closest("[data-channel]");
+    if (!btn) return;
+    const nextChannel = String(btn.dataset.channel || "").trim();
+    if (!nextChannel || nextChannel === state.channel) return;
+    state.channel = nextChannel;
+    await recarregarTudo();
+  });
+
+  messagesWrap.addEventListener("click", async (event) => {
+    const btn = event.target.closest("[data-del-msg]");
+    if (!btn) return;
+    const id = Number(btn.dataset.delMsg);
+    if (!id) return;
+    if (!confirm("Excluir esta mensagem do chat?")) return;
+    try {
+      await api(`/api/staff-chat/messages/${id}`, { method: "DELETE" });
+      await recarregarTudo();
+    } catch (e) {
+      alert(e.message || "Erro ao excluir mensagem.");
+    }
+  });
+
+  form.addEventListener("submit", enviarMensagem);
+
+  await recarregarTudo();
+  state.timer = setInterval(() => {
+    recarregarTudo().catch(() => {});
+  }, 10000);
+
+  window.addEventListener("beforeunload", () => {
+    if (state.timer) clearInterval(state.timer);
+  }, { once: true });
+}
+
+async function atualizarRevisoesBadgeAluno() {
+  const badge = $("revisoesCount");
+  const desc = $("revisoesDesc");
+  if (!badge && !desc) return;
+  try {
+    const data = await api("/api/aluno/resultados");
+    const liberadas = (data.rows || []).filter(r => !!r.revisao_liberada).length;
+    if (badge) {
+      if (liberadas > 0) {
+        badge.style.display = "inline-flex";
+        badge.textContent = String(liberadas);
+      } else {
+        badge.style.display = "none";
+      }
+    }
+    if (desc) {
+      desc.textContent = liberadas > 0
+        ? `${liberadas} prova(s) liberada(s) para revisão`
+        : "Consultar minha nota e revisões";
+    }
+  } catch (_) {
+    if (badge) badge.style.display = "none";
+  }
+}
 
 async function renderOnlineAlunos() {
   const card = $("onlineAlunosCard");
@@ -1648,6 +2073,28 @@ async function initAlunos() {
 
   const tbody = document.querySelector("#tabelaAlunos tbody");
   if (!tbody) return;
+  const modalImportar = $("modalImportarAlunos");
+
+  function abrirModalImportarAlunos() {
+    if (modalImportar) modalImportar.style.display = "flex";
+  }
+
+  function fecharModalImportarAlunos() {
+    if (modalImportar) modalImportar.style.display = "none";
+  }
+
+  function baixarModeloCSVAlunos() {
+    const conteudo = "matricula,nome,serie\n2026001,João da Silva,INFO I\n2026002,Maria Souza,INFO II\n";
+    const blob = new Blob([conteudo], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "modelo-importacao-alunos.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
 
   // ---------- BUSCA + PAGINAÇÃO ----------
   let alunosCache = [];          // lista completa vinda da API
@@ -2020,7 +2467,16 @@ async function initAlunos() {
     });
 
     // Importar CSV
-    $("btnImportarCSV")?.addEventListener("click", () => $("fileCSV")?.click());
+    $("btnImportarCSV")?.addEventListener("click", abrirModalImportarAlunos);
+    $("btnFecharImportarAlunos")?.addEventListener("click", fecharModalImportarAlunos);
+    $("btnSelecionarCSV")?.addEventListener("click", () => {
+      fecharModalImportarAlunos();
+      $("fileCSV")?.click();
+    });
+    $("btnBaixarModeloCSV")?.addEventListener("click", baixarModeloCSVAlunos);
+    modalImportar?.addEventListener("click", (e) => {
+      if (e.target === modalImportar) fecharModalImportarAlunos();
+    });
     $("fileCSV")?.addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
@@ -2102,6 +2558,9 @@ document.addEventListener("DOMContentLoaded", () => {
   if (p === "simulados-criar.html") await initSimulados();
   if (p === "simulado-detalhe.html") await initSimuladoDetalhe();
   if (p === "simulados-aluno.html") await initSimuladosAluno();
+  if (p === "simulado-revisao.html") await initSimuladoRevisao();
+  if (p === "chat-professores.html") await initStaffChat();
+  if (p === "correcao-impressa.html") await initCorrecaoImpressa();
   if (p === "liberacoes.html") await initLiberacoes();
   if (p === "simulado-realizar.html") await initSimuladoRealizar();
   if (p === "solicitar-senha.html") await initSolicitarSenha();
@@ -2135,7 +2594,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!tbody) return;
 
     async function carregar(){
-      tbody.innerHTML = `<tr><td colspan="5">Carregando...</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7">Carregando...</td></tr>`;
       try{
         const data = await api("/api/aluno/resultados");
         const rows = data.rows || [];
@@ -2144,7 +2603,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (infoAno) infoAno.textContent = data.ano ? `Ano: ${data.ano}` : "";
 
         if (!rows.length){
-          tbody.innerHTML = `<tr><td colspan="5">Nenhum resultado encontrado.</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="7">Nenhum resultado encontrado.</td></tr>`;
           return;
         }
 
@@ -2153,6 +2612,13 @@ document.addEventListener("DOMContentLoaded", () => {
           const ac = (r.acertos ?? 0);
           const tot = (r.total ?? 0);
           const nota = Number(r.nota ?? 0).toFixed(1).replace(".", ",");
+          const revisaoLabel = r.revisao_liberada
+            ? "Disponível"
+            : `Liberada em ${fmtDataHoraBr(r.revisao_liberada_em)}`;
+          const revisaoClass = r.revisao_liberada ? "status-pill status-pill-done" : "status-pill status-pill-soon";
+          const btnRevisao = r.revisao_liberada
+            ? `<a class="btn btn-secondary" style="text-decoration:none;" href="simulado-revisao.html?tentativa=${encodeURIComponent(r.id)}">Ver prova</a>`
+            : `<button class="btn btn-secondary" disabled title="Disponível 10 dias após a realização">Aguardando</button>`;
           return `
             <tr>
               <td data-label="Avaliação">${escapeHtml(r.titulo)}</td>
@@ -2160,11 +2626,13 @@ document.addEventListener("DOMContentLoaded", () => {
               <td data-label="Data realizada">${escapeHtml(dt)}</td>
               <td data-label="Acertos">${escapeHtml(ac)}/${escapeHtml(tot)}</td>
               <td data-label="Nota">${escapeHtml(nota)}</td>
+              <td data-label="Revisão"><span class="${revisaoClass}">${escapeHtml(revisaoLabel)}</span></td>
+              <td data-label="Ação">${btnRevisao}</td>
             </tr>
           `;
         }).join("");
       }catch(e){
-        tbody.innerHTML = `<tr><td colspan="5">${escapeHtml(e.message || "Erro ao carregar")}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7">${escapeHtml(e.message || "Erro ao carregar")}</td></tr>`;
       }
     }
 
@@ -2198,15 +2666,17 @@ document.addEventListener("DOMContentLoaded", () => {
   const tbodyRanking = document.getElementById("tbodyRanking");
   const relColspan = 4;
   const selDiscUnidade = document.getElementById("fDiscUnidade");
-  const selDiscTurma = document.getElementById("fDiscTurma");
-  const selDiscDisciplina = document.getElementById("fDiscDisciplina");
-  const tbodyDiscAlunos = document.querySelector("#tabelaDisciplinaAlunos tbody");
-  const tabelaDisc = document.getElementById("tabelaDisciplinaAlunos");
-  if (tabelaDisc) tabelaDisc.classList.add("table-mobile");
-  const btnDiscPdf = document.getElementById("btnExportarDiscPdf");
-  const relDiscPrintUnidade = document.getElementById("relDiscPrintUnidade");
-  const relDiscPrintTurma = document.getElementById("relDiscPrintTurma");
-  const relDiscPrintDisciplina = document.getElementById("relDiscPrintDisciplina");
+    const selDiscTurma = document.getElementById("fDiscTurma");
+    const selDiscDisciplina = document.getElementById("fDiscDisciplina");
+    const tbodyDiscAlunos = document.querySelector("#tabelaDisciplinaAlunos tbody");
+    const tabelaDisc = document.getElementById("tabelaDisciplinaAlunos");
+    if (tabelaDisc) tabelaDisc.classList.add("table-mobile");
+    const btnDiscPdf = document.getElementById("btnExportarDiscPdf");
+    const relatorioPrint = document.getElementById("relatorioPrint");
+    const relatorioDiscPrint = document.getElementById("relatorioDiscPrint");
+    const relDiscPrintUnidade = document.getElementById("relDiscPrintUnidade");
+    const relDiscPrintTurma = document.getElementById("relDiscPrintTurma");
+    const relDiscPrintDisciplina = document.getElementById("relDiscPrintDisciplina");
 
   const ano = anoAtual();
 
@@ -2252,6 +2722,125 @@ document.addEventListener("DOMContentLoaded", () => {
     const v = Number(n || 0);
     return v.toFixed(1).replace(".", ",");
   }
+
+  let printMode = "";
+  function setPrintTarget(mode){
+    if (relatorioPrint) relatorioPrint.removeAttribute("data-print");
+    if (relatorioDiscPrint) relatorioDiscPrint.removeAttribute("data-print");
+    if (mode === "print-relatorio" && relatorioPrint) {
+      relatorioPrint.setAttribute("data-print", "on");
+    }
+    if (mode === "print-disciplina" && relatorioDiscPrint) {
+      relatorioDiscPrint.setAttribute("data-print", "on");
+    }
+  }
+  function applyPrintMode(mode){
+    document.body.classList.remove("print-relatorio", "print-disciplina");
+    if (mode) document.body.classList.add(mode);
+    printMode = mode || "";
+    setPrintTarget(printMode);
+  }
+  function doPrint(mode){
+    applyPrintMode(mode);
+    // garante o repaint antes do print
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => window.print());
+    });
+  }
+  function openPrintWindow(el, title){
+    if (!el) return;
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll(".no-print, .relatorios-filtros").forEach(n => n.remove());
+    clone.querySelectorAll(".print-only").forEach(n => { n.style.display = "block"; });
+    const ph = clone.querySelector(".relatorio-print-header");
+    if (ph) ph.style.display = "block";
+
+    const headerLines = (() => {
+      const ph = clone.querySelector(".relatorio-print-header");
+      if (!ph) return [];
+      const lines = [];
+      ph.querySelectorAll(".print-row").forEach(row => {
+        const text = row.textContent.replace(/\s+/g, " ").trim();
+        if (text) lines.push(text);
+      });
+      return lines;
+    })();
+
+    // remove elementos que não devem aparecer no PDF
+    clone.querySelectorAll(".relatorios-header, .relatorios-sub, .relatorios-title, .relatorios-filtros, .print-footer, .relatorio-print-header")
+      .forEach(n => n.remove());
+
+    const card = clone.querySelector(".relatorios-card");
+    const contentHtml = card ? card.innerHTML : clone.innerHTML;
+    const html = `<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(title || "Relatório")}</title>
+  <style>
+    body{ font-family: Arial, sans-serif; padding:16px; color:#111; }
+    .print-header{
+      margin:2px 0 8px 0;
+      font-size:11px;
+      font-weight:700;
+    }
+    .print-header .header-line{
+      display:block;
+    }
+    .print-box{
+      border:2px solid #111;
+      border-radius:8px;
+      padding:8px 10px 6px;
+    }
+    .relatorios-card{ border:none; padding:0; border-radius:0; }
+    .relatorio-print-header{ margin:8px 0; font-size:11px; }
+    .relatorio-print-header .print-row{ display:flex; gap:12px; flex-wrap:wrap; }
+    table{ width:100%; border-collapse:collapse; font-size:11px; }
+    th, td{ border-bottom:1px solid #ddd; padding:6px 8px; text-align:left; }
+    thead th{ border-bottom:1px solid #999; }
+    .inner-footer{
+      margin-top:8px;
+      text-align:center;
+      font-size:11px;
+      font-weight:700;
+    }
+    @media print{
+      body{ padding:0; }
+    }
+  </style>
+</head>
+<body>
+    <div class="print-box">
+      <div class="print-header">
+      ${headerLines.map(l => `<div class="header-line">${escapeHtml(l)}</div>`).join("")}
+      </div>
+    ${contentHtml}
+    <div class="inner-footer">Avaliar</div>
+    </div>
+</body>
+</html>`;
+
+    const w = window.open("", "_blank");
+    if (!w) return;
+    w.document.open();
+    w.document.write(html);
+    w.document.close();
+    w.onload = () => {
+      w.focus();
+      w.print();
+      setTimeout(() => w.close(), 400);
+    };
+  }
+  // alguns navegadores disparam afterprint cedo demais; usa matchMedia para limpar
+  const mqPrint = window.matchMedia ? window.matchMedia("print") : null;
+  if (mqPrint && mqPrint.addEventListener) {
+    mqPrint.addEventListener("change", (e) => {
+      if (!e.matches) applyPrintMode("");
+    });
+  }
+  window.addEventListener("beforeprint", () => {
+    if (printMode) applyPrintMode(printMode);
+  });
 
   function setPrintHeader(sim, stats){
     if (!printHeader) return;
@@ -2635,24 +3224,23 @@ document.addEventListener("DOMContentLoaded", () => {
     await carregarDesempenhoDisciplinaAlunos();
   });
 
-  if (btnDiscPdf) {
-    btnDiscPdf.addEventListener("click", async () => {
-      const unidade = String(selDiscUnidade?.value || "").trim();
-      const turma = String(selDiscTurma?.value || "").trim();
-      const disciplinaId = String(selDiscDisciplina?.value || "").trim();
-      if (!unidade || !turma || !disciplinaId) {
-        alert("Selecione Unidade, Turma e Disciplina para exportar.");
-        return;
-      }
-      await carregarDesempenhoDisciplinaAlunos();
-      document.body.classList.remove("print-relatorio");
-      document.body.classList.add("print-disciplina");
-      window.print();
-      setTimeout(() => {
-        document.body.classList.remove("print-disciplina");
-      }, 300);
-    });
-  }
+    if (btnDiscPdf) {
+      btnDiscPdf.addEventListener("click", async () => {
+        const unidade = String(selDiscUnidade?.value || "").trim();
+        const turma = String(selDiscTurma?.value || "").trim();
+        const disciplinaId = String(selDiscDisciplina?.value || "").trim();
+        if (!unidade || !turma || !disciplinaId) {
+          alert("Selecione Unidade, Turma e Disciplina para exportar.");
+          return;
+        }
+        await carregarDesempenhoDisciplinaAlunos();
+        if (relatorioDiscPrint) {
+          openPrintWindow(relatorioDiscPrint, "Desempenho por disciplina");
+        } else {
+          doPrint("print-disciplina");
+        }
+      });
+    }
 
   if (tabBtns.length) {
     tabBtns.forEach(btn => {
@@ -2665,21 +3253,20 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  if (btnPdf) {
-    btnPdf.addEventListener("click", () => {
-      const id = Number(selSimulado?.value || 0);
-      if (!id) {
-        alert("Selecione um simulado para exportar.");
-        return;
-      }
-      document.body.classList.remove("print-disciplina");
-      document.body.classList.add("print-relatorio");
-      window.print();
-      setTimeout(() => {
-        document.body.classList.remove("print-relatorio");
-      }, 300);
-    });
-  }
+    if (btnPdf) {
+      btnPdf.addEventListener("click", () => {
+        const id = Number(selSimulado?.value || 0);
+        if (!id) {
+          alert("Selecione um simulado para exportar.");
+          return;
+        }
+        if (relatorioPrint) {
+          openPrintWindow(relatorioPrint, "Relatório");
+        } else {
+          doPrint("print-relatorio");
+        }
+      });
+    }
 
   // init
   setTabAtivo("");
@@ -2728,11 +3315,15 @@ async function initSimuladosAluno(){
             ? "status-pill status-pill-live"
             : (status === "Finalizado"
               ? "status-pill status-pill-done"
-              : (status === "Bloqueado" ? "status-pill status-pill-blocked" : "status-pill status-pill-soon"));
+              : (status === "Concluído"
+                ? "status-pill status-pill-done"
+                : (status === "Bloqueado" ? "status-pill status-pill-blocked" : "status-pill status-pill-soon")));
           const podeIniciar = !!r.pode_iniciar || (r.acao === "continuar");
           const acaoLabel = status === "Bloqueado"
             ? "Bloqueado"
-            : (r.acao === "continuar" ? "Continuar" : "Iniciar");
+            : (status === "Concluído"
+              ? "Concluído"
+              : (r.acao === "continuar" ? "Continuar" : "Iniciar"));
           const btnDisabled = podeIniciar ? "" : "disabled";
           const btnTitle = podeIniciar ? "" : (status === "Bloqueado" ? " title=\"Bloqueado\"" : " title=\"Fora do horario\"");
           const tentativaId = r.tentativa?.id || "";
@@ -2989,6 +3580,9 @@ async function initSimuladosAluno(){
             <div class="sim-final-disc" id="simFinalDisc"></div>
 
             <div class="sim-final-actions">
+              <div class="sim-final-release">
+                Sua prova ficará disponível para revisão 10 dias após a realização.
+              </div>
               <a class="btn btn-secondary" href="simulados-aluno.html" style="text-decoration:none;">Voltar aos simulados</a>
               <a class="btn" href="dashboard.html" style="text-decoration:none;">Início</a>
             </div>
@@ -3052,11 +3646,12 @@ async function initSimuladosAluno(){
       const q = r.questao;
       const disc = q.disciplina_nome || q.materia || "";
       const discHtml = disc ? `<div class="q-meta">Disciplina: <b>${escapeHtml(disc)}</b></div>` : "";
-      const img = q.imagem_url ? `<div class="q-img"><img src="${escapeHtml(q.imagem_url)}" alt="Imagem da questão" /></div>` : "";
+      const imagemUrl = normalizeImageUrl(q.imagem_url);
+      const img = imagemUrl ? `<div class="q-img"><img src="${escapeHtml(imagemUrl)}" alt="Imagem da questão" onerror="this.closest('.q-img')?.remove()" /></div>` : "";
 
       elQuestao.innerHTML = `
         ${discHtml}
-        <div class="q-enunciado">${escapeHtml(q.enunciado)}</div>
+        <div class="q-enunciado">${formatQuestionText(q.enunciado)}</div>
         ${img}
         <div class="q-opcoes">
           ${renderOpcao(q, 'A', q.alternativa_a)}
@@ -3160,6 +3755,218 @@ async function initSimuladosAluno(){
     document.getElementById("btnNextQ")?.setAttribute("disabled","disabled");
     document.getElementById("btnEnviar")?.setAttribute("disabled","disabled");
   }
+  async function initSimuladoRevisao(){
+    const s = await ensureSession({ redirect:true });
+    if (!s) return;
+    if (s.perfil !== "aluno") return window.location.href = "dashboard.html";
+
+    renderHeader(s.perfil);
+
+    const params = new URLSearchParams(window.location.search);
+    const tentativaId = params.get("tentativa");
+    if (!tentativaId) {
+      window.location.href = "resultados.html";
+      return;
+    }
+
+    const meta = document.getElementById("revisaoMeta");
+    const questoesWrap = document.getElementById("revisaoQuestoes");
+    if (!meta || !questoesWrap) return;
+
+    function escapeAttrLocal(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    function renderAlternativa(q, letra, texto){
+      if (!String(texto || "").trim()) return "";
+      const marcada = String(q.marcada || "").toUpperCase() === letra;
+      const correta = String(q.correta || "").toUpperCase() === letra;
+      const classes = [
+        "rev-option",
+        marcada ? "is-marked" : "",
+        correta ? "is-correct" : ""
+      ].filter(Boolean).join(" ");
+      const badges = [
+        marcada ? `<span class="rev-badge rev-badge-marked">Sua resposta</span>` : "",
+        correta ? `<span class="rev-badge rev-badge-correct">Gabarito</span>` : ""
+      ].join("");
+      return `
+        <div class="${classes}">
+          <div class="rev-option-head">
+            <b>${letra})</b>
+            <span>${badges}</span>
+          </div>
+          <div>${escapeHtml(texto)}</div>
+        </div>
+      `;
+    }
+
+    function montarHtmlImpressaoRevisao(tentativa, questoes){
+      return `<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(tentativa?.titulo || "Minha prova")}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; color:#111827; margin:0; padding:24px; }
+    .wrap { max-width: 920px; margin: 0 auto; }
+    .head { border:1px solid #cbd5e1; border-radius:14px; padding:18px; margin-bottom:18px; }
+    .head h1 { margin:0 0 10px 0; font-size:24px; }
+    .meta { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 14px; font-size:14px; }
+    .q { page-break-inside: avoid; border:1px solid #e5e7eb; border-radius:12px; padding:16px; margin-bottom:16px; }
+    .q-title { font-size:16px; font-weight:700; line-height:1.5; margin-bottom:8px; }
+    .q-disc { font-size:12px; text-transform:uppercase; color:#64748b; margin-bottom:8px; }
+    .q-img img { max-width:100%; max-height:320px; object-fit:contain; margin:8px 0 12px; }
+    .opt { border:1px solid #cbd5e1; border-radius:10px; padding:10px 12px; margin-bottom:8px; }
+    .opt.marked { border-color:#2563eb; background:#eff6ff; }
+    .opt.correct { border-color:#16a34a; background:#f0fdf4; }
+    .badges { margin-left:10px; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; margin-left:6px; }
+    .badge.marked { background:#dbeafe; color:#1d4ed8; }
+    .badge.correct { background:#dcfce7; color:#166534; }
+    .result { margin-top:10px; font-size:13px; font-weight:700; }
+    .result.ok { color:#166534; }
+    .result.no { color:#b91c1c; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="head">
+      <h1>${escapeHtml(tentativa?.titulo || "Minha prova")}</h1>
+      <div class="meta">
+        <div><b>Aluno:</b> ${escapeHtml(getSessao()?.nome || "-")}</div>
+        <div><b>Turma:</b> ${escapeHtml(tentativa?.turma || "-")}</div>
+        <div><b>Unidade:</b> ${escapeHtml(tentativa?.unidade || "-")}</div>
+        <div><b>Data:</b> ${escapeHtml(fmtDataHoraBr(tentativa?.realizado_em || ""))}</div>
+        <div><b>Acertos:</b> ${escapeHtml(tentativa?.acertos ?? 0)}/${escapeHtml(tentativa?.total ?? 0)}</div>
+        <div><b>Nota:</b> ${escapeHtml(Number(tentativa?.nota ?? 0).toFixed(1).replace(".", ","))}</div>
+      </div>
+    </div>
+    ${questoes.map((q) => `
+      <div class="q">
+        <div class="q-title">${q.ordem}. ${formatQuestionText(q.enunciado || "")}</div>
+        ${(q.disciplina_nome || q.materia) ? `<div class="q-disc">${escapeHtml(q.disciplina_nome || q.materia || "")}</div>` : ""}
+        ${(() => {
+          const imagemUrl = normalizeImageUrl(q.imagem_url);
+          return imagemUrl ? `<div class="q-img"><img src="${escapeAttrLocal(imagemUrl)}" alt="Imagem da questão ${q.ordem}" onerror="this.closest('.q-img')?.remove()" /></div>` : "";
+        })()}
+        ${[
+          ["A", q.alternativa_a],
+          ["B", q.alternativa_b],
+          ["C", q.alternativa_c],
+          ["D", q.alternativa_d],
+          ["E", q.alternativa_e]
+        ].filter(([, texto]) => String(texto || "").trim()).map(([letra, texto]) => {
+          const marcada = String(q.marcada || "").toUpperCase() === letra;
+          const correta = String(q.correta || "").toUpperCase() === letra;
+          return `
+            <div class="opt ${marcada ? "marked" : ""} ${correta ? "correct" : ""}">
+              <b>${letra})</b> ${escapeHtml(texto)}
+              <span class="badges">
+                ${marcada ? `<span class="badge marked">Sua resposta</span>` : ""}
+                ${correta ? `<span class="badge correct">Gabarito</span>` : ""}
+              </span>
+            </div>
+          `;
+        }).join("")}
+        <div class="result ${Number(q.acertou) ? "ok" : "no"}">${Number(q.acertou) ? "Acertou" : "Errou"}</div>
+      </div>
+    `).join("")}
+  </div>
+</body>
+</html>`;
+    }
+
+    try{
+      const data = await api(`/api/aluno/tentativas/${tentativaId}/revisao`);
+      const tent = data.tentativa || {};
+      const questoes = data.questoes || [];
+      const nota = Number(tent.nota ?? 0).toFixed(1).replace(".", ",");
+
+      meta.innerHTML = `
+        <div class="rev-head">
+          <div>
+            <div class="rev-title">${escapeHtml(tent.titulo || "Minha prova")}</div>
+            <div class="rev-sub">Revisão liberada em ${escapeHtml(fmtDataHoraBr(tent.revisao_liberada_em || ""))}</div>
+          </div>
+          <div class="rev-actions">
+            <button class="btn btn-secondary" id="btnImprimirRevisao" type="button">Imprimir / PDF</button>
+            <a class="btn" href="resultados.html" style="text-decoration:none;">Voltar</a>
+          </div>
+        </div>
+        <div class="rev-summary">
+          <div class="rev-summary-card"><span>Aluno</span><b>${escapeHtml(s.nome || "-")}</b></div>
+          <div class="rev-summary-card"><span>Turma</span><b>${escapeHtml(tent.turma || "-")}</b></div>
+          <div class="rev-summary-card"><span>Unidade</span><b>${escapeHtml(tent.unidade || "-")}</b></div>
+          <div class="rev-summary-card"><span>Realizada em</span><b>${escapeHtml(fmtDataHoraBr(tent.realizado_em || ""))}</b></div>
+          <div class="rev-summary-card"><span>Acertos</span><b>${escapeHtml(tent.acertos ?? 0)}/${escapeHtml(tent.total ?? 0)}</b></div>
+          <div class="rev-summary-card"><span>Nota</span><b>${escapeHtml(nota)}</b></div>
+        </div>
+      `;
+
+      questoesWrap.innerHTML = questoes.map((q) => {
+        const resultadoClass = Number(q.acertou) ? "is-correct" : "is-wrong";
+        const resultadoText = Number(q.acertou) ? "Acertou" : "Errou";
+        return `
+          <article class="rev-question">
+            <div class="rev-question-top">
+              <div class="rev-question-title">${q.ordem}. ${formatQuestionText(q.enunciado || "")}</div>
+              <span class="rev-result ${resultadoClass}">${resultadoText}</span>
+            </div>
+            ${(q.disciplina_nome || q.materia) ? `<div class="rev-question-disc">${escapeHtml(q.disciplina_nome || q.materia || "")}</div>` : ""}
+            ${(() => {
+              const imagemUrl = normalizeImageUrl(q.imagem_url);
+              return imagemUrl ? `<div class="rev-question-image"><img src="${escapeAttrLocal(imagemUrl)}" alt="Imagem da questão ${q.ordem}" onerror="this.closest('.rev-question-image')?.remove()" /></div>` : "";
+            })()}
+            <div class="rev-options">
+              ${renderAlternativa(q, "A", q.alternativa_a)}
+              ${renderAlternativa(q, "B", q.alternativa_b)}
+              ${renderAlternativa(q, "C", q.alternativa_c)}
+              ${renderAlternativa(q, "D", q.alternativa_d)}
+              ${renderAlternativa(q, "E", q.alternativa_e)}
+            </div>
+          </article>
+        `;
+      }).join("");
+
+      document.getElementById("btnImprimirRevisao")?.addEventListener("click", () => {
+        const html = montarHtmlImpressaoRevisao(tent, questoes);
+        const w = window.open("", "_blank");
+        if (!w) {
+          alert("Não foi possível abrir a janela de impressão.");
+          return;
+        }
+        w.document.open();
+        w.document.write(html);
+        w.document.close();
+        w.onload = () => {
+          w.focus();
+          w.print();
+        };
+      });
+    }catch(e){
+      const liberacao = e?.data?.revisao_liberada_em
+        ? `Liberação prevista para ${fmtDataHoraBr(e.data.revisao_liberada_em)}.`
+        : "";
+      meta.innerHTML = `
+        <div class="notice">
+          <strong>Revisão indisponível.</strong><br>
+          ${escapeHtml(e.message || "Não foi possível carregar sua prova.")}
+          ${liberacao ? `<br>${escapeHtml(liberacao)}` : ""}
+        </div>
+        <div style="margin-top:12px;">
+          <a class="btn" href="resultados.html" style="text-decoration:none;">Voltar aos resultados</a>
+        </div>
+      `;
+      questoesWrap.innerHTML = "";
+    }
+  }
 async function initQuestoes(){
   const s = await ensureSession({ redirect:true });
   if (!s) return;
@@ -3169,6 +3976,48 @@ async function initQuestoes(){
 
   const tbody = document.querySelector("#tabelaQuestoes tbody");
   if (!tbody) return;
+function limparPrefixoAlternativa(txt){
+  return (txt || "").replace(/^\s*[A-E]\s*[\)\.\:\-]\s*/i, "").trim();
+}
+function aplicarAlternativasColadas(texto){
+  const linhasBrutas = (texto || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (!linhasBrutas.length) return { ok:false, msg:"Cole A, B, C, D (e opcionalmente E)." };
+  const porLetra = {};
+  const emOrdem = [];
+  linhasBrutas.forEach(l => {
+    const m = l.match(/^\s*([A-Ea-e])\s*[\)\.\:\-]\s*(.+)$/);
+    if (m) {
+      porLetra[m[1].toUpperCase()] = m[2].trim();
+    } else {
+      emOrdem.push(limparPrefixoAlternativa(l));
+    }
+  });
+  const a = porLetra.A || emOrdem[0] || "";
+  const b = porLetra.B || emOrdem[1] || "";
+  const c = porLetra.C || emOrdem[2] || "";
+  const d = porLetra.D || emOrdem[3] || "";
+  const e = porLetra.E || emOrdem[4] || "";
+  if (!a || !b || !c || !d) {
+    return { ok:false, msg:"Cole no formato:\nA) ...\nB) ...\nC) ...\nD) ...\nE) ..." };
+  }
+  return { ok:true, a, b, c, d, e };
+}
+function formatarNomeCurto(nome){
+  const partes = String(nome || "").trim().split(/\s+/).filter(Boolean);
+  if (!partes.length) return "-";
+  if (partes.length === 1) return partes[0];
+  return `${partes[0]} ${partes[1]}`;
+}
+let disciplinasModalCache = [];
+function normalizarNomeDisciplina(nome){
+  return (nome || "")
+    .toString()
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
 function garantirModalQuestao(){
   if (document.getElementById("modalBackdropQuestao")) return;
 
@@ -3190,9 +4039,36 @@ function garantirModalQuestao(){
           </div>
 
           <div class="field" style="grid-column:1/-1;">
+            <label>Imagem (opcional)</label>
+            <input type="file" id="qImagem" accept="image/*" />
+            <div id="qPreviewWrap" class="cq-preview-wrap">
+              <img id="qPreview" class="cq-thumb" alt="Pré-visualização da imagem" />
+              <div style="font-size:12px;opacity:.85;margin-top:6px;">Clique na imagem para ampliar</div>
+            </div>
+          </div>
+
+          <div class="field" style="grid-column:1/-1;">
             <label>Disciplina</label>
-            <select id="qDisciplinaModal">
-              <option value="">Carregando...</option>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <select id="qDisciplinaModal" style="flex:1; min-width:240px;">
+                <option value="">Carregando...</option>
+              </select>
+              <button type="button" class="btn-sm" id="qCadastrarDisciplina">Cadastrar</button>
+            </div>
+            <small style="opacity:.8;">Se não existir na lista, clique em no botão Cadastrar.</small>
+          </div>
+
+          <div class="field">
+            <label>Curso</label>
+            <select id="qCursoModal">
+              <option value="">Selecione...</option>
+              <option value="AGRONEGOCIO">AGRONEGOCIO</option>
+              <option value="AGROPECUARIA">AGROPECUARIA</option>
+              <option value="AGROECOLOGIA">AGROECOLOGIA</option>
+              <option value="ADMINISTRAÇÃO">ADMINISTRAÇÃO</option>
+              <option value="INFORMATICA">INFORMATICA</option>
+              <option value="MARLKENTIG">MARLKENTIG</option>
+              <option value="REDES DE COMPUTADORES">REDES DE COMPUTADORES</option>
             </select>
           </div>
 
@@ -3208,6 +4084,15 @@ function garantirModalQuestao(){
             <select id="qUnidadeModal">
               <option value="">Carregando...</option>
             </select>
+          </div>
+
+          <div class="field" style="grid-column:1/-1;">
+            <label><b>Colar alternativas (opcional)</b></label>
+            <textarea id="qColarAlternativas" rows="4" placeholder="Cole A, B, C, D, E de uma vez..."></textarea>
+            <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:8px;">
+              <button type="button" class="btn-sm" id="qAplicarAlternativas">Aplicar</button>
+              <button type="button" class="btn-sm" id="qLimparAlternativas">Limpar</button>
+            </div>
           </div>
 
           <div class="field">
@@ -3260,6 +4145,41 @@ function garantirModalQuestao(){
   document.getElementById("fecharModalQuestao").onclick = fecharModalQuestao;
   document.getElementById("cancelarModalQuestao").onclick = fecharModalQuestao;
   document.getElementById("salvarModalQuestao").onclick = salvarQuestaoModal;
+  document.getElementById("qCadastrarDisciplina").onclick = cadastrarDisciplinaModal;
+  document.getElementById("qAplicarAlternativas").onclick = () => {
+    const texto = document.getElementById("qColarAlternativas").value || "";
+    const res = aplicarAlternativasColadas(texto);
+    if (!res.ok) return alert(res.msg);
+    document.getElementById("qA").value = res.a;
+    document.getElementById("qB").value = res.b;
+    document.getElementById("qC").value = res.c;
+    document.getElementById("qD").value = res.d;
+    document.getElementById("qE").value = res.e || "";
+  };
+  document.getElementById("qLimparAlternativas").onclick = () => {
+    document.getElementById("qColarAlternativas").value = "";
+    ["qA","qB","qC","qD","qE"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = "";
+    });
+  };
+  const qImagem = document.getElementById("qImagem");
+  const qPreview = document.getElementById("qPreview");
+  const qPreviewWrap = document.getElementById("qPreviewWrap");
+  if (qPreviewWrap) qPreviewWrap.style.display = "none";
+  if (qImagem) {
+    qImagem.addEventListener("change", () => {
+      const file = qImagem.files?.[0];
+      if (!file) {
+        if (qPreviewWrap) qPreviewWrap.style.display = "none";
+        if (qPreview) qPreview.src = "";
+        return;
+      }
+      const url = URL.createObjectURL(file);
+      if (qPreview) qPreview.src = url;
+      if (qPreviewWrap) qPreviewWrap.style.display = "block";
+    });
+  }
   carregarDisciplinasModal();
   carregarSeriesModal();
   carregarUnidadesModal();
@@ -3284,6 +4204,7 @@ async function carregarDisciplinasModal(){
   try{
     const r = await api("/api/disciplinas");
     const list = (r && Array.isArray(r.disciplinas)) ? r.disciplinas : [];
+    disciplinasModalCache = list;
     if (!list.length){
       sel.innerHTML = `<option value="">Nenhuma cadastrada</option>`;
       return;
@@ -3292,6 +4213,31 @@ async function carregarDisciplinasModal(){
       list.map(d => `<option value="${d.id}">${escapeHtml(d.nome)}</option>`).join("");
   }catch(e){
     sel.innerHTML = `<option value="">Erro ao carregar</option>`;
+  }
+}
+
+async function cadastrarDisciplinaModal(){
+  const nome = prompt("Nome da disciplina:");
+  if (!nome) return;
+  const nomeLimpo = nome.trim();
+  if (!nomeLimpo) return;
+
+  const sel = document.getElementById("qDisciplinaModal");
+  const alvo = normalizarNomeDisciplina(nomeLimpo);
+  const existente = (disciplinasModalCache || []).find(d => normalizarNomeDisciplina(d.nome) === alvo);
+  if (existente){
+    alert("Disciplina já cadastrada.");
+    if (sel) sel.value = String(existente.id);
+    return;
+  }
+
+  try{
+    const r = await api("/api/disciplinas", { method:"POST", body:{ nome: nomeLimpo } });
+    const novoId = r?.id || r?.disciplina_id || r?.disciplina?.id;
+    await carregarDisciplinasModal();
+    if (sel && novoId) sel.value = String(novoId);
+  }catch(e){
+    alert(e.message || "Erro ao cadastrar disciplina.");
   }
 }
 
@@ -3335,8 +4281,19 @@ async function carregarUnidadesModal(){
 function preencherQuestaoForm(q){
   document.getElementById("qAno").value = String(q.ano || anoAtual());
   document.getElementById("qEnunciado").value = q.enunciado || "";
+  const qImagem = document.getElementById("qImagem");
+  const qPreview = document.getElementById("qPreview");
+  const qPreviewWrap = document.getElementById("qPreviewWrap");
+  if (qImagem) qImagem.value = "";
+  const imagemAtual = normalizeImageUrl(q.imagem_url, { allowObjectUrl: true });
+  if (qPreview) qPreview.src = imagemAtual;
+  if (qPreviewWrap) qPreviewWrap.style.display = imagemAtual ? "block" : "none";
+  const qColar = document.getElementById("qColarAlternativas");
+  if (qColar) qColar.value = "";
   const selDisc = document.getElementById("qDisciplinaModal");
   if (selDisc) selDisc.value = q.disciplina_id ? String(q.disciplina_id) : "";
+  const elCurso = document.getElementById("qCursoModal");
+  if (elCurso) elCurso.value = q.curso || "";
   const elSerie = document.getElementById("qSerieModal");
   if (elSerie) elSerie.value = q.serie || "";
   const elUnidade = document.getElementById("qUnidadeModal");
@@ -3353,6 +4310,7 @@ async function salvarQuestaoModal(){
   const ano = Number(document.getElementById("qAno").value || anoAtual());
   const enunciado = document.getElementById("qEnunciado").value.trim();
   const disciplina_id = String(document.getElementById("qDisciplinaModal")?.value || "").trim();
+  const curso = String(document.getElementById("qCursoModal")?.value || "").trim();
   const serie = String(document.getElementById("qSerieModal")?.value || "").trim();
   const unidade = String(document.getElementById("qUnidadeModal")?.value || "").trim();
 
@@ -3363,9 +4321,55 @@ async function salvarQuestaoModal(){
   const alternativa_e = document.getElementById("qE").value.trim();
   const correta = document.getElementById("qCorreta").value;
 
-  if (!enunciado || !alternativa_a || !alternativa_b || !alternativa_c || !alternativa_d) {
-    alert("Preencha enunciado e alternativas A-D.");
+  if (!enunciado) {
+    alert("Informe o enunciado da questão.");
+    document.getElementById("qEnunciado")?.focus();
     return;
+  }
+  if (!disciplina_id) {
+    alert("Selecione a disciplina antes de salvar a questão.");
+    document.getElementById("qDisciplinaModal")?.focus();
+    return;
+  }
+  if (!curso) {
+    alert("Selecione o curso da questão.");
+    document.getElementById("qCursoModal")?.focus();
+    return;
+  }
+  if (!alternativa_a || !alternativa_b || !alternativa_c || !alternativa_d) {
+    alert("Preencha as alternativas A, B, C e D.");
+    (!alternativa_a ? document.getElementById("qA")
+      : !alternativa_b ? document.getElementById("qB")
+      : !alternativa_c ? document.getElementById("qC")
+      : document.getElementById("qD"))?.focus();
+    return;
+  }
+  if (!correta) {
+    alert("Selecione a alternativa correta.");
+    document.getElementById("qCorreta")?.focus();
+    return;
+  }
+
+  // upload de imagem (opcional)
+  let imagem_url = null;
+  const qPreview = document.getElementById("qPreview");
+  if (qPreview?.src) imagem_url = normalizeImageUrl(qPreview.src);
+  const file = document.getElementById("qImagem")?.files?.[0];
+  if (file) {
+    const fd = new FormData();
+    fd.append("imagem", file);
+    try{
+      const up = await fetch("/api/upload/questao-imagem", { method: "POST", body: fd });
+      const data = await up.json().catch(() => ({}));
+      if (!up.ok || !data.ok || !data.url) {
+        alert(data.msg || data.erro || "Falha no upload da imagem.");
+        return;
+      }
+      imagem_url = data.url;
+    }catch(e){
+      alert(e.message || "Erro ao enviar imagem.");
+      return;
+    }
   }
 
   const payload = {
@@ -3377,8 +4381,10 @@ async function salvarQuestaoModal(){
     disciplina_id: disciplina_id || null,
     materia: null,
     tags: null,
+    curso: curso || null,
     serie: serie || null,
-    unidade: unidade || null
+    unidade: unidade || null,
+    imagem_url: imagem_url || null
   };
 
   try{
@@ -3395,7 +4401,6 @@ async function salvarQuestaoModal(){
   }
 }
 
-  const fAnoQuestoes = document.getElementById("fAnoQuestoes");
   let page = 1;
   let limit = Number(document.getElementById("selectPorPaginaQ")?.value || 20);
   let lastTotalQ = 0;
@@ -3403,12 +4408,17 @@ async function salvarQuestaoModal(){
   const ano = anoAtual();
 
   async function carregar(){
-    const anoFiltro = String(fAnoQuestoes?.value || "").trim();
-    const allAnos = anoFiltro ? "0" : "1";
-    const anoParam = anoFiltro || String(ano);
-    const r = await api(`/api/questoes?ano=${encodeURIComponent(anoParam)}&all_anos=${allAnos}&search=${encodeURIComponent(search)}&page=${page}&limit=${limit}`);
+    const qs = new URLSearchParams({
+      ano: String(ano),
+      all_anos: "1",
+      search,
+      page: String(page),
+      limit: String(limit)
+    });
+    const r = await api(`/api/questoes?${qs.toString()}`);
     lastTotalQ = Number(r.total || 0);
-    document.getElementById("infoTotalQuestoes").innerText = `Total: ${lastTotalQ}`;
+    const totalEl = document.getElementById("infoTotalQuestoes");
+    if (totalEl) totalEl.innerText = `Total: ${lastTotalQ}`;
     renderTabela(r.rows || []);
     atualizarPaginacao(r.total);
   }
@@ -3416,6 +4426,7 @@ async function salvarQuestaoModal(){
   function renderTabela(rows){
     tbody.innerHTML = "";
     rows.forEach(q=>{
+      const podeExcluirQuestao = s.perfil === "admin" || String(q.criada_por_matricula || "").trim() === String(s.matricula || "").trim();
       const tr = document.createElement("tr");
       const tabelaQ = document.getElementById("tabelaQuestoes");
       if (tabelaQ) tabelaQ.classList.add("table-mobile");
@@ -3423,11 +4434,11 @@ async function salvarQuestaoModal(){
         <td data-label="Enunciado">${(q.enunciado||"").slice(0,80)}${(q.enunciado||"").length>80?"...":""}</td>
         <td data-label="Correta">${q.correta}</td>
         <td data-label="Matéria">${q.disciplina_nome || q.materia || ""}</td>
-        <td data-label="Cadastrada por">${escapeHtml(q.professor_nome || q.criada_por_matricula || "-")}</td>
+        <td data-label="Cadastrada por">${escapeHtml(formatarNomeCurto(q.professor_nome))}</td>
         <td>
           <div class="acoes-cell">
             ${actionBtn({ label: "Editar", icon: "edit", cls: "btn-neutral", onclick: `editarQuestao(${q.id})` })}
-            ${actionBtn({ label: "Excluir", icon: "trash", cls: "btn-danger", onclick: `excluirQuestao(${q.id})` })}
+            ${podeExcluirQuestao ? actionBtn({ label: "Excluir", icon: "trash", cls: "btn-danger", onclick: `excluirQuestao(${q.id})` }) : ""}
           </div>
         </td>
       `;
@@ -3455,23 +4466,6 @@ async function salvarQuestaoModal(){
     },200);
   });
 
-  async function carregarAnosFiltroQuestoes(){
-    if (!fAnoQuestoes) return;
-    fAnoQuestoes.innerHTML = `<option value="">Todos os anos</option>`;
-    try{
-      const r = await api("/api/anos");
-      const anos = (r.anos || []).map(Number).filter(n => Number.isFinite(n)).sort((a,b)=>b-a);
-      fAnoQuestoes.innerHTML = `<option value="">Todos os anos</option>` +
-        anos.map(a => `<option value="${a}">${a}</option>`).join("");
-    }catch(_){
-      fAnoQuestoes.innerHTML = `<option value="">Todos os anos</option>`;
-    }
-  }
-
-  fAnoQuestoes?.addEventListener("change", () => {
-    page = 1;
-    carregar();
-  });
 
   // paginação
   document.getElementById("selectPorPaginaQ")?.addEventListener("change",(e)=>{
@@ -3501,8 +4495,12 @@ preencherQuestaoForm(r.questao);
 };
   window.excluirQuestao = async (id)=> {
     if(!confirm("Excluir questão?")) return;
-    await api(`/api/questoes/${id}`, { method:"DELETE" });
-    carregar();
+    try{
+      await api(`/api/questoes/${id}`, { method:"DELETE" });
+      carregar();
+    }catch(e){
+      alert(e.message || "Você não pode apagar questões de outro professor.");
+    }
   };
 
   document.getElementById("btnNovaQuestao")?.addEventListener("click", ()=>{
@@ -3511,8 +4509,6 @@ preencherQuestaoForm(r.questao);
   preencherQuestaoForm({ ano: anoAtual(), correta: "A" });
 });
 
-  await carregarAnosFiltroQuestoes();
-  await carregarAnosFiltroQuestoes();
   await carregar();
 }
 
@@ -3595,14 +4591,16 @@ async function initGraficos(){
   renderHeader(s.perfil);
 
   const grafico = document.getElementById("graficoSerie");
-  const tabBtns = Array.from(document.querySelectorAll(".tab-btn"));
+  const tabsWrap = document.getElementById("grafSeriesTabs");
   const tbodyRanking = document.getElementById("tbodyRanking");
   const selUnidade = document.getElementById("fGrafUnidade");
   const ano = anoAtual();
   let serieAtual = "";
 
   function setTabAtivo(val){
-    tabBtns.forEach(b => b.classList.toggle("ativo", b.dataset.serie === val));
+    Array.from(tabsWrap?.querySelectorAll(".tab-btn") || []).forEach((b) => {
+      b.classList.toggle("ativo", b.dataset.serie === val);
+    });
   }
 
   function fmtNota(n){
@@ -3699,24 +4697,38 @@ async function initGraficos(){
     }
   }
 
+  async function carregarSeriesTabs(){
+    if (!tabsWrap) return;
+    tabsWrap.innerHTML = `<button class="tab-btn ativo" data-serie="">Todas</button>`;
+    try{
+      const r = await api(`/api/admin/turmas-ano-atual`);
+      const turmas = Array.isArray(r.turmas) ? r.turmas.map(t => String(t || "").trim()).filter(Boolean) : [];
+      tabsWrap.innerHTML =
+        `<button class="tab-btn ativo" data-serie="">Todas</button>` +
+        turmas.map(t => `<button class="tab-btn" data-serie="${escapeAttr(t)}">${escapeHtml(t)}</button>`).join("");
+      setTabAtivo(serieAtual);
+    }catch(_){
+      tabsWrap.innerHTML = `<button class="tab-btn ativo" data-serie="">Todas</button>`;
+    }
+  }
+
   selUnidade?.addEventListener("change", async () => {
     await carregarComparativo();
     await carregarRanking();
   });
 
-  if (tabBtns.length) {
-    tabBtns.forEach(btn => {
-      btn.addEventListener("click", async () => {
-        serieAtual = btn.dataset.serie || "";
-        setTabAtivo(serieAtual);
-        await carregarComparativo();
-        await carregarRanking();
-      });
-    });
-  }
+  tabsWrap?.addEventListener("click", async (e) => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn) return;
+    serieAtual = btn.dataset.serie || "";
+    setTabAtivo(serieAtual);
+    await carregarComparativo();
+    await carregarRanking();
+  });
 
   setTabAtivo("");
   await carregarUnidades();
+  await carregarSeriesTabs();
   await carregarComparativo();
   await carregarRanking();
 }
@@ -4143,7 +5155,7 @@ async function initSimulados(){
   return "Finalizado";
 }
 
-function dataHoraFormat(inicio_em, fim_em){
+  function dataHoraFormat(inicio_em, fim_em){
   const ini = String(inicio_em || "");
   const fim = String(fim_em || "");
 
@@ -4156,6 +5168,885 @@ function dataHoraFormat(inicio_em, fim_em){
   const horario = (hIni && hFim) ? `${hIni} - ${hFim}` : (hIni || "");
 
   return { data, horario };
+}
+
+function escapeAttr(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function renderQuestaoImpressao(q, index){
+  const alternativas = [
+    ["A", q.alternativa_a],
+    ["B", q.alternativa_b],
+    ["C", q.alternativa_c],
+    ["D", q.alternativa_d],
+    ["E", q.alternativa_e]
+  ].filter(([, texto]) => String(texto || "").trim());
+
+  const disciplina = q.disciplina_nome || q.materia || "";
+    const imagemUrl = normalizeImageUrl(q.imagem_url);
+    const imagem = imagemUrl
+      ? `<div class="print-question-image"><img src="${escapeAttr(imagemUrl)}" alt="Imagem da questão ${index}" onerror="this.closest('.print-question-image')?.remove()" /></div>`
+      : "";
+
+  return `
+    <section class="print-question">
+        <div class="print-question-number">${index}. ${formatQuestionText(q.enunciado || "")}</div>
+      ${disciplina ? `<div class="print-question-discipline">Disciplina: ${escapeHtml(disciplina)}</div>` : ""}
+      ${imagem}
+      <div class="print-options">
+        ${alternativas.map(([letra, texto]) => `
+          <div class="print-option"><span class="print-bullet"></span><span><b>${letra})</b> ${escapeHtml(texto)}</span></div>
+        `).join("")}
+      </div>
+    </section>
+  `;
+}
+
+function renderGabaritoImpressao(totalQuestoes, simulado){
+  const total = Math.max(0, Number(totalQuestoes || 0));
+  if (!total) return "";
+
+  const { data, horario } = dataHoraFormat(simulado?.inicio_em, simulado?.fim_em);
+
+  return `
+    <section class="print-answer-sheet">
+      <div class="print-answer-title">Folha de respostas</div>
+      <div class="print-answer-head">
+        <div><b>Avaliação:</b> ${escapeHtml(simulado?.titulo || "-")}</div>
+        <div><b>Turma:</b> ${escapeHtml(simulado?.turma || "-")}</div>
+        <div><b>Unidade:</b> ${escapeHtml(simulado?.unidade || "-")}</div>
+        <div><b>Data:</b> ${escapeHtml(fmtDataBr(data) || "-")}</div>
+        <div><b>Horário:</b> ${escapeHtml(horario || "-")}</div>
+      </div>
+      <div class="print-answer-student">
+        <div><b>Nome do aluno(a):</b> <span class="print-line"></span></div>
+        <div><b>Assinatura:</b> <span class="print-line"></span></div>
+      </div>
+      <div class="print-answer-subtitle">Preencha uma alternativa por questão.</div>
+      <table class="print-answer-table">
+        <thead>
+          <tr>
+            <th>Questão</th>
+            <th>A</th>
+            <th>B</th>
+            <th>C</th>
+            <th>D</th>
+            <th>E</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${Array.from({ length: total }, (_, index) => `
+            <tr>
+              <td>${index + 1}</td>
+              <td><span class="answer-bubble"></span></td>
+              <td><span class="answer-bubble"></span></td>
+              <td><span class="answer-bubble"></span></td>
+              <td><span class="answer-bubble"></span></td>
+              <td><span class="answer-bubble"></span></td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    </section>
+  `;
+}
+
+function renderGabaritoProfessorImpressao(questoes){
+  const rows = Array.isArray(questoes) ? questoes : [];
+  if (!rows.length) return "";
+
+  return `
+    <section class="print-teacher-key">
+      <div class="print-answer-title">Gabarito do professor</div>
+      <div class="print-answer-subtitle">Distribuição em duas colunas para conferência rápida da avaliação impressa.</div>
+      <div class="print-key-grid">
+        ${rows.map((q, index) => `
+          <div class="print-key-item">
+            <span class="print-key-number">Questão ${index + 1}</span>
+            <span class="print-key-answer">${escapeHtml((q.correta || "-").toUpperCase())}</span>
+          </div>
+        `).join("")}
+      </div>
+    </section>
+  `;
+}
+
+function renderCabecalhoImpressaoSimulado(simulado, aluno, colegioNome, totalQuestoes, data) {
+  const nomeAluno = String(aluno?.nome || "").trim();
+  const matriculaAluno = String(aluno?.matricula || "").trim();
+  const curso = String(simulado?.curso || "").trim();
+  const turma = String(simulado?.turma || "").trim();
+  const unidade = String(simulado?.unidade || "").trim();
+  const valorAvaliacao = Number(simulado?.valor_total ?? 0);
+  const notaTexto = Number.isFinite(valorAvaliacao)
+    ? String(valorAvaliacao).replace(".", ",")
+    : "-";
+  const infoEsquerda = [
+    curso ? ["Curso", curso] : null,
+    turma ? ["Turma", turma] : null,
+    unidade ? ["Unidade", unidade] : null,
+    nomeAluno ? ["Aluno", nomeAluno] : null,
+    matriculaAluno ? ["Matrícula", matriculaAluno] : null,
+  ].filter(Boolean);
+  const instrucoes = [
+    "Leia atentamente as questões antes de respondê-las.",
+    "O uso de quaisquer equipamentos ou material só será permitido com a autorização do professor.",
+    "O aluno que utilizar de meios ilícitos para realização da avaliação, terá a mesma zerada ou anulada.",
+    "Quaisquer dúvida contactar o professor aplicador.",
+  ];
+  return `
+      <header class="print-header">
+        <div class="print-header-top">
+          <div class="print-school-full">${escapeHtml(colegioNome || "")}</div>
+          <div class="print-header-meta">
+            <span><b>Data:</b> ${escapeHtml(fmtDataBr(data) || "-")}</span>
+            <span><b>Questões:</b> ${escapeHtml(totalQuestoes)}</span>
+            <span><b>Nota:</b> ${escapeHtml(notaTexto)}</span>
+          </div>
+        </div>
+        <div class="print-sim-title">${escapeHtml(simulado?.titulo || "Avaliação")}</div>
+        ${infoEsquerda.length ? `
+        <div class="print-header-lines">
+          ${infoEsquerda.map(([label, value]) => `
+            <div class="print-header-line"><span class="print-label">${escapeHtml(label)}</span><span class="print-value">${escapeHtml(value)}</span></div>
+          `).join("")}
+        </div>` : ""}
+        <div class="print-instructions">
+          <div class="print-instructions-title">Instruções</div>
+          <div class="print-instructions-list">
+            ${instrucoes.map((item) => `<div class="print-instruction-item">${escapeHtml(item)}</div>`).join("")}
+          </div>
+        </div>
+        <div class="print-signature-wrap">
+          <div class="print-signature-line"></div>
+          <div class="print-signature-label">ASSINATURA DO ALUNO</div>
+        </div>
+      </header>
+  `;
+}
+
+function renderFolhaRespostasImpressao(simulado, aluno, totalQuestoes, data, horario, colegioNome) {
+  const total = Math.max(0, Number(totalQuestoes || 0));
+  if (!total) return "";
+  const letras = ["A", "B", "C", "D", "E"];
+  const rowsPerColumn = Math.ceil(total / 2);
+  const nomeAluno = String(aluno?.nome || "").trim() || "________________________________";
+  const matriculaAluno = String(aluno?.matricula || "").trim() || "________________";
+  const instrucoesCartao = [
+    "Use caneta esferográfica azul ou preta.",
+    "Marque apenas uma alternativa por questão.",
+    "Evite rasuras e não dobre o cartão-resposta.",
+  ];
+  const renderAnswerColumn = (start, end) => `
+    <div class="answer-column">
+      <div class="answer-column-head">
+        <span class="answer-column-head-number">Questão</span>
+        <div class="answer-column-head-options">
+          ${letras.map((letra) => `<span>${letra}</span>`).join("")}
+        </div>
+      </div>
+      <div class="answer-column-body">
+        ${Array.from({ length: Math.max(0, end - start + 1) }, (_, idx) => {
+          const numero = start + idx;
+          return `
+            <div class="answer-row">
+              <div class="answer-row-number">${String(numero).padStart(2, "0")}</div>
+              <div class="answer-row-options">
+                ${letras.map((letra) => `
+                  <span class="answer-choice" aria-label="Questão ${numero} alternativa ${letra}">
+                    <span class="answer-choice-bubble"></span>
+                  </span>
+                `).join("")}
+              </div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    </div>
+  `;
+  return `
+      <section class="print-answer-sheet">
+        <div class="print-answer-title">Cartão-resposta</div>
+        <div class="print-answer-subtitle">Confira os dados do candidato e marque as respostas com preenchimento firme dentro do círculo.</div>
+        <div class="print-answer-card">
+          <div class="print-answer-banner">
+            <div class="print-answer-banner-left">
+              <div class="print-answer-school">${escapeHtml(colegioNome || "")}</div>
+            </div>
+            <div class="print-answer-meta">
+              <span><b>Data:</b> ${escapeHtml(fmtDataBr(data) || "-")}</span>
+              <span><b>Horário:</b> ${escapeHtml(horario || "-")}</span>
+              <span><b>Questões:</b> ${escapeHtml(total)}</span>
+            </div>
+          </div>
+          <div class="print-answer-rules">
+            ${instrucoesCartao.map((item) => `<div class="print-answer-rule">${escapeHtml(item)}</div>`).join("")}
+          </div>
+          <div class="print-answer-student-grid">
+            <div class="print-answer-field print-answer-field--wide">
+              <span class="print-label">Nome do candidato</span>
+              <span class="print-value">${escapeHtml(nomeAluno)}</span>
+            </div>
+            <div class="print-answer-field">
+              <span class="print-label">Inscrição / matrícula</span>
+              <span class="print-value">${escapeHtml(matriculaAluno)}</span>
+            </div>
+            <div class="print-answer-field">
+              <span class="print-label">Turma</span>
+              <span class="print-value">${escapeHtml(simulado?.turma || "-")}</span>
+            </div>
+            <div class="print-answer-field">
+              <span class="print-label">Sala / unidade</span>
+              <span class="print-value">${escapeHtml(simulado?.unidade || "-")}</span>
+            </div>
+          </div>
+          <div class="print-answer-sign-row">
+            <div class="print-answer-sign-field">
+              <span class="print-label">Assinatura do aluno(a)</span>
+              <span class="print-answer-sign-line"></span>
+            </div>
+          </div>
+        </div>
+        <div class="answer-sheet-grid">
+          ${renderAnswerColumn(1, rowsPerColumn)}
+          ${renderAnswerColumn(rowsPerColumn + 1, total)}
+        </div>
+      </section>
+    `;
+}
+
+function renderCopiaAlunoImpressao(simulado, questoes, aluno, colegioNome, data, horario) {
+  const listaQuestoes = Array.isArray(questoes) ? questoes : [];
+  return `
+    <section class="print-copy">
+      ${renderCabecalhoImpressaoSimulado(simulado, aluno, colegioNome, listaQuestoes.length, data)}
+      <section class="print-booklet">
+        <div class="print-booklet-intro">Leia cada questão com atenção e marque apenas uma alternativa correta.</div>
+        <div class="print-questions-list">
+          ${listaQuestoes.map((q, index) => renderQuestaoImpressao(q, index + 1)).join("")}
+        </div>
+      </section>
+      ${renderFolhaRespostasImpressao(simulado, aluno, listaQuestoes.length, data, horario, colegioNome)}
+    </section>
+  `;
+}
+
+function getPrintedOmrLayout(totalQuestoes) {
+  const total = Math.max(1, Number(totalQuestoes || 0));
+  const rowsPerCol = Math.ceil(total / 2);
+  const bubbleDiameterMm = 6.8;
+  const leftQuestionLeftMm = 10;
+  const bubbleStepMm = 14;
+  const firstLeftBubbleCenterMm = 28;
+  const leftBubbleCentersMm = Array.from({ length: 5 }, (_, index) => firstLeftBubbleCenterMm + (index * bubbleStepMm));
+  const leftContentRightEdgeMm = leftBubbleCentersMm[leftBubbleCentersMm.length - 1] + (bubbleDiameterMm / 2);
+  const rightContentLeftEdgeMm = 180 - leftContentRightEdgeMm;
+  const rightBubbleCentersMm = [...leftBubbleCentersMm]
+    .reverse()
+    .map((center) => 180 - center)
+    .reverse();
+  const rightQuestionLeftMm = rightContentLeftEdgeMm;
+  return {
+    total,
+    rowsPerCol,
+    sheetWidthMm: 180,
+    markerOffsetMm: 4,
+    markerSizeMm: 5,
+    markerCenterMm: 6.5,
+    legendTopMm: 10,
+    gridStartYMm: 20,
+    rowHeightMm: 8.8,
+    bubbleDiameterMm,
+    col1QuestionLeftMm: leftQuestionLeftMm,
+    col2QuestionLeftMm: rightQuestionLeftMm,
+    sheetHeightMm: 24 + (rowsPerCol * 8.8) + 14,
+    col1BubbleCentersMm: leftBubbleCentersMm,
+    col2BubbleCentersMm: rightBubbleCentersMm,
+  };
+}
+
+async function initCorrecaoImpressa() {
+  const s = await ensureSession({ redirect: true });
+  if (!s) return;
+  if (s.perfil !== "admin" && s.perfil !== "professor") {
+    return window.location.href = "dashboard.html";
+  }
+
+  renderHeader(s.perfil);
+
+  const tokenEl = $("printedToken");
+  const infoEl = $("printedInfo");
+  const answersWrap = $("printedAnswersWrap");
+  const btnLoad = $("btnCarregarPrinted");
+  const btnClear = $("btnLimparPrinted");
+  const btnCamera = $("btnAbrirCameraPrinted");
+  const btnCameraClose = $("btnFecharCameraPrinted");
+  const btnImage = $("btnImagemPrinted");
+  const imageInput = $("printedImageFile");
+  const scannerBox = $("printedScannerBox");
+  const videoEl = $("printedVideo");
+
+  if (!tokenEl || !infoEl || !answersWrap) return;
+
+  let currentToken = "";
+  let currentTotal = 0;
+  let mediaStream = null;
+  let scanTimer = null;
+  let barcodeDetector = null;
+
+  try {
+    if ("BarcodeDetector" in window) {
+      barcodeDetector = new window.BarcodeDetector({ formats: ["qr_code"] });
+    }
+  } catch (_) {
+    barcodeDetector = null;
+  }
+
+  async function pararScanner() {
+    if (scanTimer) {
+      clearInterval(scanTimer);
+      scanTimer = null;
+    }
+    if (mediaStream) {
+      mediaStream.getTracks().forEach((track) => track.stop());
+      mediaStream = null;
+    }
+    if (videoEl) videoEl.srcObject = null;
+    if (scannerBox) scannerBox.style.display = "none";
+  }
+
+  function limparTela() {
+    currentToken = "";
+    currentTotal = 0;
+    pararScanner().catch(() => {});
+    if (tokenEl) tokenEl.value = "";
+    if (infoEl) {
+      infoEl.style.display = "none";
+      infoEl.innerHTML = "";
+    }
+    if (answersWrap) {
+      answersWrap.style.display = "none";
+      answersWrap.innerHTML = "";
+    }
+  }
+
+  function renderRespostas(total) {
+    const linhas = Array.from({ length: total }, (_, index) => {
+      const n = index + 1;
+      return `
+        <div class="field" style="min-width:110px;">
+          <label>Questão ${n}</label>
+          <select data-printed-answer="${n}">
+            <option value="">Selecione</option>
+            <option value="A">A</option>
+            <option value="B">B</option>
+            <option value="C">C</option>
+            <option value="D">D</option>
+            <option value="E">E</option>
+          </select>
+        </div>
+      `;
+    }).join("");
+
+    answersWrap.innerHTML = `
+      <section class="panel" style="margin-top:0;">
+        <div class="panel-title">RESPOSTAS</div>
+        <div class="panel-body">
+          <div class="form-grid">${linhas}</div>
+          <div class="modal-actions" style="margin-top:16px;">
+            <button class="btn" id="btnCorrigirPrinted" type="button">Corrigir prova</button>
+          </div>
+        </div>
+      </section>
+    `;
+    answersWrap.style.display = "block";
+
+    $("btnCorrigirPrinted")?.addEventListener("click", async () => {
+      const answers = {};
+      for (let i = 1; i <= currentTotal; i += 1) {
+        const val = String(document.querySelector(`[data-printed-answer="${i}"]`)?.value || "").trim().toUpperCase();
+        if (!val) {
+          alert(`Selecione a resposta da questão ${i}.`);
+          return;
+        }
+        answers[String(i)] = val;
+      }
+
+      try {
+        const resp = await api("/api/admin/printed-tests/corrigir", {
+          method: "POST",
+          body: { token: currentToken, answers }
+        });
+        alert(`Correção concluída.\nAluno: ${resp.aluno?.nome || "-"}\nAcertos: ${resp.tentativa?.acertos || 0}\nNota: ${resp.tentativa?.nota || 0}`);
+        limparTela();
+      } catch (e) {
+        alert(e.message || "Erro ao corrigir prova impressa.");
+      }
+    });
+  }
+
+  function preencherRespostasDetectadas(detectedAnswers) {
+    if (!detectedAnswers || typeof detectedAnswers !== "object") return 0;
+    let preenchidas = 0;
+    for (let i = 1; i <= currentTotal; i += 1) {
+      const select = document.querySelector(`[data-printed-answer="${i}"]`);
+      if (!select) continue;
+      const value = String(detectedAnswers[String(i)] || "").trim().toUpperCase();
+      if (["A", "B", "C", "D", "E"].includes(value)) {
+        select.value = value;
+        preenchidas += 1;
+      }
+    }
+    return preenchidas;
+  }
+
+  function buildCanvasFromBitmap(bitmap, maxSide = 1600) {
+    const ratio = Math.min(1, maxSide / Math.max(bitmap.width || 1, bitmap.height || 1));
+    const width = Math.max(1, Math.round((bitmap.width || 1) * ratio));
+    const height = Math.max(1, Math.round((bitmap.height || 1) * ratio));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    return { canvas, ctx, width, height };
+  }
+
+  function computeGrayImageData(ctx, width, height) {
+    const imageData = ctx.getImageData(0, 0, width, height);
+    const src = imageData.data;
+    const gray = new Uint8ClampedArray(width * height);
+    const hist = new Uint32Array(256);
+    let sum = 0;
+    for (let i = 0, j = 0; i < src.length; i += 4, j += 1) {
+      const g = Math.round((src[i] * 0.299) + (src[i + 1] * 0.587) + (src[i + 2] * 0.114));
+      gray[j] = g;
+      hist[g] += 1;
+      sum += g;
+    }
+    return { gray, hist, avg: sum / Math.max(1, gray.length) };
+  }
+
+  function computeOtsuThreshold(hist, totalPixels) {
+    let sum = 0;
+    for (let i = 0; i < 256; i += 1) sum += i * hist[i];
+    let sumB = 0;
+    let wB = 0;
+    let maxVariance = -1;
+    let threshold = 110;
+    for (let t = 0; t < 256; t += 1) {
+      wB += hist[t];
+      if (!wB) continue;
+      const wF = totalPixels - wB;
+      if (!wF) break;
+      sumB += t * hist[t];
+      const mB = sumB / wB;
+      const mF = (sum - sumB) / wF;
+      const variance = wB * wF * ((mB - mF) ** 2);
+      if (variance > maxVariance) {
+        maxVariance = variance;
+        threshold = t;
+      }
+    }
+    return threshold;
+  }
+
+  function findOmrMarkers(gray, width, height, threshold) {
+    const visited = new Uint8Array(width * height);
+    const minArea = Math.max(50, Math.round(width * height * 0.00008));
+    const maxArea = Math.max(minArea + 1, Math.round(width * height * 0.02));
+    const candidates = [];
+    const queue = new Int32Array(width * height);
+
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const start = (y * width) + x;
+        if (visited[start] || gray[start] > threshold) continue;
+        visited[start] = 1;
+        let head = 0;
+        let tail = 0;
+        queue[tail++] = start;
+        let area = 0;
+        let sumX = 0;
+        let sumY = 0;
+        let minX = x;
+        let maxX = x;
+        let minY = y;
+        let maxY = y;
+
+        while (head < tail) {
+          const idx = queue[head++];
+          const px = idx % width;
+          const py = Math.floor(idx / width);
+          area += 1;
+          sumX += px;
+          sumY += py;
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+
+          const neighbors = [
+            idx - 1,
+            idx + 1,
+            idx - width,
+            idx + width
+          ];
+          for (const nIdx of neighbors) {
+            if (nIdx < 0 || nIdx >= gray.length) continue;
+            const nx = nIdx % width;
+            const ny = Math.floor(nIdx / width);
+            if (Math.abs(nx - px) + Math.abs(ny - py) !== 1) continue;
+            if (visited[nIdx] || gray[nIdx] > threshold) continue;
+            visited[nIdx] = 1;
+            queue[tail++] = nIdx;
+          }
+        }
+
+        if (area < minArea || area > maxArea) continue;
+        const boxW = (maxX - minX) + 1;
+        const boxH = (maxY - minY) + 1;
+        const aspect = boxW / Math.max(1, boxH);
+        const fill = area / Math.max(1, boxW * boxH);
+        if (aspect < 0.6 || aspect > 1.4) continue;
+        if (fill < 0.45) continue;
+        candidates.push({
+          cx: sumX / area,
+          cy: sumY / area,
+          area,
+          fill
+        });
+      }
+    }
+
+    if (candidates.length < 4) {
+      throw new Error("Não foi possível localizar os marcadores da folha.");
+    }
+
+    function pick(scoreFn, used) {
+      const sorted = candidates
+        .map((item, index) => ({ item, index, score: scoreFn(item) }))
+        .sort((a, b) => a.score - b.score);
+      return sorted.find((entry) => !used.has(entry.index));
+    }
+
+    const used = new Set();
+    const tl = pick((m) => m.cx + m.cy, used);
+    if (!tl) throw new Error("Marcador superior esquerdo não localizado.");
+    used.add(tl.index);
+    const tr = pick((m) => (width - m.cx) + m.cy, used);
+    if (!tr) throw new Error("Marcador superior direito não localizado.");
+    used.add(tr.index);
+    const bl = pick((m) => m.cx + (height - m.cy), used);
+    if (!bl) throw new Error("Marcador inferior esquerdo não localizado.");
+    used.add(bl.index);
+    const br = pick((m) => (width - m.cx) + (height - m.cy), used);
+    if (!br) throw new Error("Marcador inferior direito não localizado.");
+
+    return { tl: tl.item, tr: tr.item, bl: bl.item, br: br.item };
+  }
+
+  function mapPrintedMmToPixel(markers, omr, xMm, yMm) {
+    const usableWidth = omr.sheetWidthMm - (omr.markerCenterMm * 2);
+    const usableHeight = omr.sheetHeightMm - (omr.markerCenterMm * 2);
+    const u = Math.min(1, Math.max(0, (xMm - omr.markerCenterMm) / Math.max(1, usableWidth)));
+    const v = Math.min(1, Math.max(0, (yMm - omr.markerCenterMm) / Math.max(1, usableHeight)));
+    const topX = markers.tl.cx + ((markers.tr.cx - markers.tl.cx) * u);
+    const topY = markers.tl.cy + ((markers.tr.cy - markers.tl.cy) * u);
+    const bottomX = markers.bl.cx + ((markers.br.cx - markers.bl.cx) * u);
+    const bottomY = markers.bl.cy + ((markers.br.cy - markers.bl.cy) * u);
+    return {
+      x: topX + ((bottomX - topX) * v),
+      y: topY + ((bottomY - topY) * v)
+    };
+  }
+
+  function sampleDarkness(gray, width, height, x, y, radiusPx) {
+    const r = Math.max(2, Math.round(radiusPx));
+    let sum = 0;
+    let count = 0;
+    for (let yy = -r; yy <= r; yy += 1) {
+      for (let xx = -r; xx <= r; xx += 1) {
+        if ((xx * xx) + (yy * yy) > (r * r)) continue;
+        const sx = Math.round(x + xx);
+        const sy = Math.round(y + yy);
+        if (sx < 0 || sy < 0 || sx >= width || sy >= height) continue;
+        const grayVal = gray[(sy * width) + sx];
+        sum += (255 - grayVal);
+        count += 1;
+      }
+    }
+    return count ? (sum / count) : 0;
+  }
+
+  function detectarRespostasDaFolha(bitmap, totalQuestoes) {
+    const omr = getPrintedOmrLayout(totalQuestoes);
+    const { ctx, width, height } = buildCanvasFromBitmap(bitmap, 1800);
+    const { gray, hist, avg } = computeGrayImageData(ctx, width, height);
+    const otsu = computeOtsuThreshold(hist, gray.length);
+    const markerThreshold = Math.max(25, Math.min(160, Math.round(Math.min(otsu, avg * 0.72))));
+    const markers = findOmrMarkers(gray, width, height, markerThreshold);
+    const letters = ["A", "B", "C", "D", "E"];
+    const usableWidthPx = Math.hypot(markers.tr.cx - markers.tl.cx, markers.tr.cy - markers.tl.cy);
+    const pxPerMm = usableWidthPx / Math.max(1, omr.sheetWidthMm - (omr.markerCenterMm * 2));
+    const radiusPx = Math.max(2, pxPerMm * 1.1);
+    const answers = {};
+    const diagnostics = [];
+
+    for (let ordem = 1; ordem <= totalQuestoes; ordem += 1) {
+      const isCol2 = ordem > omr.rowsPerCol;
+      const rowIndex = isCol2 ? ordem - omr.rowsPerCol - 1 : ordem - 1;
+      const yMm = omr.gridStartYMm + (rowIndex * omr.rowHeightMm) + (omr.rowHeightMm / 2);
+      const centers = isCol2 ? omr.col2BubbleCentersMm : omr.col1BubbleCentersMm;
+      const scores = centers.map((xMm) => {
+        const point = mapPrintedMmToPixel(markers, omr, xMm, yMm);
+        return sampleDarkness(gray, width, height, point.x, point.y, radiusPx);
+      });
+      const sorted = scores
+        .map((score, index) => ({ score, index }))
+        .sort((a, b) => b.score - a.score);
+      const best = sorted[0];
+      const second = sorted[1] || { score: 0 };
+      const delta = best.score - second.score;
+      diagnostics.push({ ordem, best: best.score, second: second.score, delta });
+      if (best.score >= 42 && delta >= 8) {
+        answers[String(ordem)] = letters[best.index];
+      }
+    }
+
+    return {
+      answers,
+      detectedCount: Object.keys(answers).length,
+      diagnostics
+    };
+  }
+
+  async function detectarQRCodeDeElemento(source) {
+    if (!barcodeDetector) throw new Error("Leitura de QR não suportada neste navegador.");
+    const codes = await barcodeDetector.detect(source);
+    const raw = String(codes?.[0]?.rawValue || "").trim();
+    if (!raw) throw new Error("Nenhum QR code encontrado.");
+    return raw;
+  }
+
+  async function abrirScannerCamera() {
+    if (!barcodeDetector) {
+      alert("Este navegador não suporta leitura nativa de QR pela câmera.");
+      return;
+    }
+    try {
+      await pararScanner();
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" },
+        audio: false
+      });
+      if (videoEl) {
+        videoEl.srcObject = mediaStream;
+        await videoEl.play().catch(() => {});
+      }
+      if (scannerBox) scannerBox.style.display = "block";
+
+      scanTimer = setInterval(async () => {
+        if (!videoEl || videoEl.readyState < 2) return;
+        try {
+          const token = await detectarQRCodeDeElemento(videoEl);
+          if (token) {
+            tokenEl.value = token;
+            await pararScanner();
+            await carregarToken();
+          }
+        } catch (_) {}
+      }, 700);
+    } catch (e) {
+      alert(e.message || "Não foi possível acessar a câmera.");
+    }
+  }
+
+  async function lerQrDeImagem(file) {
+    if (!file) return;
+    try {
+      const bitmap = await createImageBitmap(file);
+      let token = String(currentToken || "").trim();
+      if (!token) {
+        if (!barcodeDetector) {
+          throw new Error("Este navegador não suporta leitura nativa de QR por imagem.");
+        }
+        token = await detectarQRCodeDeElemento(bitmap);
+        tokenEl.value = token;
+        await carregarToken();
+      }
+      if (!currentTotal) {
+        throw new Error("Não foi possível carregar a prova vinculada ao QR.");
+      }
+      const detected = detectarRespostasDaFolha(bitmap, currentTotal);
+      const preenchidas = preencherRespostasDetectadas(detected.answers);
+      if (!preenchidas) {
+        alert("A folha foi lida, mas nenhuma bolha foi identificada com confiança suficiente. Verifique a foto e a marcação.");
+        return;
+      }
+      alert(`Leitura concluída. ${preenchidas} de ${currentTotal} questões foram preenchidas automaticamente.`);
+    } catch (e) {
+      alert(e.message || "Não foi possível ler a folha por imagem.");
+    } finally {
+      if (imageInput) imageInput.value = "";
+    }
+  }
+
+  async function carregarToken() {
+    const token = String(tokenEl.value || "").trim();
+    if (!token) {
+      alert("Cole o código da prova impressa.");
+      return;
+    }
+    try {
+      const resp = await api("/api/admin/printed-tests/resolve", {
+        method: "POST",
+        body: { token }
+      });
+      currentToken = token;
+      currentTotal = Number(resp.total_questoes || 0);
+      infoEl.innerHTML = `
+        <section class="panel" style="margin-top:0;">
+          <div class="panel-title">DADOS DA PROVA</div>
+          <div class="panel-body">
+            <div class="form-grid">
+              <div class="field"><label>Aluno</label><input value="${escapeAttr(resp.aluno?.nome || "-")}" readonly /></div>
+              <div class="field"><label>Matrícula</label><input value="${escapeAttr(resp.aluno?.matricula || "-")}" readonly /></div>
+              <div class="field"><label>Turma</label><input value="${escapeAttr(resp.simulado?.turma || "-")}" readonly /></div>
+              <div class="field"><label>Curso</label><input value="${escapeAttr(resp.simulado?.curso || "-")}" readonly /></div>
+              <div class="field"><label>Unidade</label><input value="${escapeAttr(resp.simulado?.unidade || "-")}" readonly /></div>
+              <div class="field"><label>Questões</label><input value="${escapeAttr(resp.total_questoes || 0)}" readonly /></div>
+            </div>
+          </div>
+        </section>
+      `;
+      infoEl.style.display = "block";
+      renderRespostas(currentTotal);
+    } catch (e) {
+      alert(e.message || "Erro ao carregar prova impressa.");
+    }
+  }
+
+  btnLoad?.addEventListener("click", carregarToken);
+  btnClear?.addEventListener("click", limparTela);
+  btnCamera?.addEventListener("click", abrirScannerCamera);
+  btnCameraClose?.addEventListener("click", () => { pararScanner().catch(() => {}); });
+  btnImage?.addEventListener("click", () => imageInput?.click());
+  imageInput?.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    lerQrDeImagem(file);
+  });
+  window.addEventListener("beforeunload", () => {
+    pararScanner().catch(() => {});
+  }, { once: true });
+}
+
+function montarHtmlImpressaoSimulado(simulado, questoes, alunos = [], colegioNome = ""){
+  const { data, horario } = dataHoraFormat(simulado?.inicio_em, simulado?.fim_em);
+  const listaAlunos = Array.isArray(alunos) && alunos.length
+    ? alunos
+    : [{ nome: "", matricula: "" }];
+    return `<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(simulado?.titulo || "Avaliação")}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; color:#111827; margin:0; padding:24px; }
+    .print-wrap { max-width: 900px; margin: 0 auto; }
+    .print-copy { page-break-after: always; }
+    .print-copy:last-of-type { page-break-after: auto; }
+    .print-header { border:1.5px solid #111827; border-radius:24px; padding:18px 22px 16px; margin-bottom:18px; }
+    .print-header-top { display:flex; justify-content:space-between; align-items:flex-start; gap:18px; margin-bottom:14px; }
+    .print-school-full { font-size:12px; font-weight:800; line-height:1.35; text-transform:uppercase; max-width:58%; }
+    .print-header-meta { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px 14px; font-size:12px; }
+    .print-header-lines { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px 18px; margin-bottom:12px; }
+    .print-header-line { display:flex; gap:8px; align-items:baseline; border-bottom:1px solid #e2e8f0; padding-bottom:4px; min-height:22px; }
+    .print-label { font-size:10px; font-weight:700; letter-spacing:.8px; text-transform:uppercase; color:#475569; }
+    .print-value { font-size:14px; line-height:1.35; color:#0f172a; }
+    .print-sim-title { text-align:center; font-size:21px; font-weight:800; margin:6px 0 14px; text-transform:uppercase; letter-spacing:.4px; }
+    .print-instructions { border:1px solid #cbd5e1; border-radius:14px; padding:10px 12px; background:#f8fafc; margin-bottom:12px; }
+    .print-instructions-title { font-size:11px; font-weight:800; letter-spacing:.8px; text-transform:uppercase; color:#0f172a; margin-bottom:6px; }
+    .print-instructions-list { display:grid; gap:4px; }
+    .print-instruction-item { font-size:11px; line-height:1.35; color:#334155; }
+    .print-signature-wrap { width:42%; margin:0 0 0 auto; text-align:center; }
+    .print-signature-line { border-bottom:1.5px solid #111827; height:18px; }
+    .print-signature-label { margin-top:4px; font-size:11px; font-weight:700; letter-spacing:.5px; }
+    .print-line { border-bottom:1px solid #111827; min-height:18px; }
+    .print-booklet { margin-bottom:14px; }
+    .print-booklet-intro { font-size:11px; color:#475569; margin:0 0 8px; text-align:center; }
+    .print-questions-list { display:grid; gap:10px; }
+    .print-question { page-break-inside:auto; margin:0; padding:0 0 8px; border-bottom:1px solid #e2e8f0; }
+    .print-question-number { font-size:13px; font-weight:700; margin-bottom:4px; line-height:1.35; }
+    .print-question-discipline { font-size:10px; color:#475569; margin-bottom:6px; text-transform:uppercase; }
+    .print-question-image img { max-width:100%; max-height:180px; object-fit:contain; margin:6px 0 8px; }
+    .print-options { display:grid; gap:4px; }
+    .print-option { display:flex; gap:7px; align-items:flex-start; line-height:1.3; font-size:11px; }
+    .print-bullet { width:14px; height:14px; border:1.4px solid #111827; border-radius:999px; margin-top:2px; flex:0 0 14px; }
+      .print-answer-sheet { page-break-before: always; margin-top: 8px; }
+      .print-teacher-key { page-break-before: always; margin-top: 12px; }
+      .print-answer-title { font-size: 18px; font-weight: 800; margin-bottom: 3px; text-transform:uppercase; letter-spacing:.35px; }
+      .print-answer-subtitle { font-size: 11px; color:#475569; margin-bottom: 8px; }
+      .print-answer-card { border:1.3px solid #94a3b8; border-radius:10px; padding:0; margin-bottom:10px; background:#fff; overflow:hidden; }
+      .print-answer-banner { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding:8px 10px; background:#eff6ff; border-bottom:1px solid #cbd5e1; }
+      .print-answer-banner-left { display:grid; gap:2px; }
+      .print-answer-school { font-size:11px; font-weight:800; line-height:1.25; text-transform:uppercase; max-width:56%; }
+      .print-answer-meta { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px 10px; font-size:10px; }
+      .print-answer-rules { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:0; border-bottom:1px solid #e2e8f0; background:#f8fafc; }
+      .print-answer-rule { padding:6px 8px; font-size:9px; line-height:1.25; color:#334155; border-right:1px solid #e2e8f0; }
+      .print-answer-rule:last-child { border-right:none; }
+      .print-answer-student-grid { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; }
+      .print-answer-student-grid, .print-answer-sign-row { padding:8px 10px; }
+      .print-answer-field { border:1px solid #cbd5e1; border-radius:6px; padding:7px 8px; min-height:40px; display:grid; align-content:start; gap:2px; background:#fff; }
+      .print-answer-field--wide { grid-column:span 2; }
+      .print-answer-sign-row { padding-top:0; margin-top:-2px; display:grid; grid-template-columns:minmax(0, 1fr); }
+      .print-answer-sign-field { border:1px solid #cbd5e1; border-radius:6px; padding:8px 10px; min-height:44px; display:grid; align-content:start; gap:6px; background:#fff; }
+      .print-answer-sign-line { display:block; border-bottom:1.3px solid #111827; height:16px; }
+      .print-answer-table { width:100%; border-collapse: collapse; font-size: 14px; }
+      .print-answer-table th, .print-answer-table td { border:1px solid #cbd5e1; text-align:center; padding:8px 6px; }
+      .print-answer-table th:first-child, .print-answer-table td:first-child { width:84px; font-weight:700; }
+      .answer-bubble { display:inline-block; width:18px; height:18px; border:1.6px solid #111827; border-radius:999px; }
+      .print-key-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px 16px; margin-top:12px; }
+      .print-key-item { border:1px solid #cbd5e1; border-radius:12px; padding:10px 12px; display:flex; justify-content:space-between; align-items:center; min-height:48px; }
+      .print-key-number { font-size:12px; font-weight:700; color:#334155; }
+      .print-key-answer { width:30px; height:30px; border:1.5px solid #111827; border-radius:999px; display:flex; align-items:center; justify-content:center; font-size:15px; font-weight:800; color:#0f172a; }
+      .answer-sheet-grid { border:1.5px solid #0f172a; border-radius:2.5mm; padding:14px 16px; background:#fff; display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:20px; align-items:start; }
+      .answer-column { min-width:0; }
+      .answer-column + .answer-column { border-left:1px solid #dbe2ea; padding-left:20px; }
+      .answer-column-head,
+      .answer-row { display:grid; grid-template-columns:48px 1fr; align-items:center; column-gap:18px; }
+      .answer-column-head { padding-bottom:9px; margin-bottom:10px; border-bottom:1px solid #dbe2ea; }
+      .answer-column-head-number { font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:.5px; color:#334155; text-align:left; }
+      .answer-column-head-options,
+      .answer-row-options { display:grid; grid-template-columns:repeat(5, 24px); column-gap:12px; justify-content:start; width:max-content; }
+      .answer-column-head-options span { font-size:10px; font-weight:800; color:#334155; text-align:center; line-height:1; }
+      .answer-column-body { display:grid; gap:9px; }
+      .answer-row { min-height:24px; }
+      .answer-row-number { font-size:14px; font-weight:800; letter-spacing:.1px; color:#0f172a; text-align:left; line-height:1; }
+      .answer-choice { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; }
+      .answer-choice-bubble { width:18px; height:18px; border:1.6px solid #334155; border-radius:999px; display:inline-block; background:#fff; }
+      .print-footer { margin-top:24px; font-size:12px; color:#64748b; text-align:center; }
+      @media print {
+        body { padding:0; }
+        .print-wrap { max-width:none; }
+      }
+  </style>
+  </head>
+  <body>
+    <div class="print-wrap">
+      ${listaAlunos.map((aluno) => renderCopiaAlunoImpressao(simulado, questoes, aluno, colegioNome, data, horario)).join("")}
+      ${renderGabaritoProfessorImpressao(questoes)}
+      <div class="print-footer">Avaliar | Plano B para aplicação impressa</div>
+    </div>
+  </body>
+  </html>`;
 }
 
   function renderTabela(rows){
@@ -4171,6 +6062,7 @@ function dataHoraFormat(inicio_em, fim_em){
       const btnReaplicar = (podeAdmin || s.perfil === "professor") ? actionBtn({ label: "Reaplicar", icon: "reset", cls: "btn-warn btn-acao btn-reaplicar", onclick: `reaplicarSimulado(${sm.id})` }) : "";
       const btnEditar = podeAdmin ? actionBtn({ label: "Editar", icon: "edit", cls: "btn-neutral btn-acao", onclick: `editarSimulado(${sm.id})` }) : "";
       const btnExcluir = podeAdmin ? actionBtn({ label: "Excluir", icon: "trash", cls: "btn-danger btn-acao btn-excluir", onclick: `excluirSimulado(${sm.id})` }) : "";
+      const btnImprimir = actionBtn({ label: "Imprimir", icon: "print", cls: "btn-neutral btn-acao", onclick: `imprimirSimulado(${sm.id})` });
 
       const tabelaSim = document.getElementById("tabelaSimulados");
       if (tabelaSim) tabelaSim.classList.add("table-mobile");
@@ -4186,6 +6078,7 @@ function dataHoraFormat(inicio_em, fim_em){
       <td data-label="Nota">${sm.valor_total ?? ""}</td>
 <td class="acoes-cell">
   ${actionBtn({ label: "Abrir", icon: "open", cls: "btn-success btn-acao", onclick: `abrirSimulado(${sm.id})` })}
+  ${btnImprimir}
   ${btnEditar}
   ${btnReplicar}
   ${btnReaplicar}
@@ -4478,6 +6371,61 @@ function dataHoraFormat(inicio_em, fim_em){
     window.location.href = `simulado-detalhe.html?id=${id}`;
   };
 
+  window.imprimirSimulado = async (id) => {
+    try {
+      const colegioPadrao = localStorage.getItem("avaliar_print_colegio") || "";
+      const colegioNome = window.prompt("Digite o nome do colégio para o cabeçalho da impressão:", colegioPadrao);
+      if (colegioNome === null) return;
+      const colegioFinal = String(colegioNome || "").trim();
+      localStorage.setItem("avaliar_print_colegio", colegioFinal);
+
+      const r = await api(`/api/simulados/${id}`);
+      if (!r?.ok) {
+        throw new Error(r?.msg || "Erro ao carregar avaliação para impressão.");
+      }
+
+      const simulado = r.simulado || {};
+      let alunosTurma = [];
+      try {
+        const packResp = await api(`/api/admin/simulados/${id}/print-pack`);
+        alunosTurma = (packResp.alunos || []).map((aluno) => ({
+          nome: String(aluno.nome || "").trim(),
+          matricula: String(aluno.matricula || "").trim(),
+          correction_token: String(aluno.correction_token || "").trim(),
+        }));
+      } catch (_) {
+        alunosTurma = [];
+      }
+
+      if (!alunosTurma.length) {
+        alert("Todos os alunos dessa turma já realizaram a avaliação. Não há provas pendentes para imprimir.");
+        return;
+      }
+
+      const html = montarHtmlImpressaoSimulado(
+        simulado,
+        Array.isArray(r.questoes) ? r.questoes : [],
+        alunosTurma,
+        colegioFinal
+      );
+      const w = window.open("", "_blank");
+      if (!w) {
+        alert("Não foi possível abrir a janela de impressão.");
+        return;
+      }
+
+      w.document.open();
+      w.document.write(html);
+      w.document.close();
+      w.onload = () => {
+        w.focus();
+        w.print();
+      };
+    } catch (e) {
+      alert(e.message || "Erro ao preparar impressão.");
+    }
+  };
+
   window.replicarSimulado = (id) => {
   // Implementação real é definida dentro do initSimulados() (onde temos acesso ao cache da lista).
   if (typeof window.__replicarSimuladoImpl === "function") {
@@ -4630,12 +6578,23 @@ window.initSimuladoDetalhe = async function () {
     garantirModalVerQuestao();
     const body = modalVerQuestao.querySelector("#verQuestaoBody");
     if (body){
-      const img = q.imagem_url ? `<div class="q-img"><img src="${escapeHtml(q.imagem_url)}" alt="Imagem da questão" /></div>` : "";
+      const imagemUrl = normalizeImageUrl(q.imagem_url);
+      const imagemUrlSafe = imagemUrl
+        ? imagemUrl
+            .replace(/&/g, "&amp;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#039;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+        : "";
+      const img = imagemUrl
+        ? `<div class="q-img"><img src="${imagemUrlSafe}" alt="Imagem da questão" onerror="this.closest('.q-img')?.remove()" /></div>`
+        : "";
       body.innerHTML = `
-        <div class="field" style="margin-bottom:10px;">
-          <label>Enunciado</label>
-          <div>${escapeHtml(q.enunciado || "")}</div>
-        </div>
+          <div class="field" style="margin-bottom:10px;">
+            <label>Enunciado</label>
+            <div>${formatQuestionText(q.enunciado || "")}</div>
+          </div>
         ${img}
         <div class="form-grid">
           <div class="field"><label>A</label><div>${escapeHtml(q.alternativa_a || "")}</div></div>
@@ -4830,10 +6789,16 @@ await carregarDisciplinas(ctx);
   const colarAlternativas = document.getElementById("colarAlternativas");
 
   function showErroCQ(msg) {
-    if (!erroCQ) return alert(msg);
-    erroCQ.style.display = "block";
-    erroCQ.textContent = msg;
-  }
+      if (!erroCQ) return alert(msg);
+      erroCQ.style.display = "block";
+      erroCQ.textContent = msg;
+    }
+
+    function limparErroCQ() {
+      if (!erroCQ) return;
+      erroCQ.style.display = "none";
+      erroCQ.textContent = "";
+    }
 
   function limparCQ() {
     // sempre que abrimos em modo "criar"
@@ -4844,11 +6809,8 @@ await carregarDisciplinas(ctx);
     // UI
     const titulo = document.querySelector("#modalCriarQuestao .modal-header span");
     if (titulo) titulo.textContent = "Criar questão";
-    if (salvarCQ) salvarCQ.textContent = "Salvar";
-    if (erroCQ) {
-      erroCQ.style.display = "none";
-      erroCQ.textContent = "";
-    }
+      if (salvarCQ) salvarCQ.textContent = "Salvar";
+      limparErroCQ();
 
     if (cqSerie) cqSerie.textContent = simuladoAtual?.turma || "-";
     if (cqCurso) cqCurso.textContent = simuladoAtual?.curso || "-";
@@ -4912,7 +6874,6 @@ if (btnNovaDisc) {
   };
 }
 
-
   // SUBSTITUI O PROMPT: botão Criar Questão abre modal
   btnCriar.addEventListener("click", () => {
     abrirModalCQ();
@@ -4920,11 +6881,11 @@ if (btnNovaDisc) {
 
 
   // Salvar questão (com upload opcional)
-  async function salvarQuestaoDoModal() {
-    if (!simuladoAtual) {
-      alert("Avaliação ainda não carregou.");
-      return;
-    }
+    async function salvarQuestaoDoModal() {
+      if (!simuladoAtual) {
+        alert("Avaliação ainda não carregou.");
+        return;
+      }
 
     const enunciado = (document.getElementById("cqEnunciado")?.value || "").trim();
     const alternativa_a = (document.getElementById("cqA")?.value || "").trim();
@@ -4932,14 +6893,34 @@ if (btnNovaDisc) {
     const alternativa_c = (document.getElementById("cqC")?.value || "").trim();
     const alternativa_d = (document.getElementById("cqD")?.value || "").trim();
     const alternativa_e = (document.getElementById("cqE")?.value || "").trim();
-    const correta = (document.getElementById("cqCorreta")?.value || "").trim();
+      const correta = (document.getElementById("cqCorreta")?.value || "").trim();
+  
+      const disciplina_id = (document.getElementById("cqDisciplina")?.value || "").trim();
+      limparErroCQ();
 
-    const disciplina_id = (document.getElementById("cqDisciplina")?.value || "").trim();
-
-    if (!enunciado || !alternativa_a || !alternativa_b || !alternativa_c || !alternativa_d || !correta || !disciplina_id) {
-      showErroCQ("Preencha enunciado, alternativas A-D, a alternativa correta e a disciplina.");
-      return;
-    }
+      if (!enunciado) {
+        showErroCQ("Informe o enunciado da questão.");
+        document.getElementById("cqEnunciado")?.focus();
+        return;
+      }
+      if (!disciplina_id) {
+        showErroCQ("Selecione a disciplina antes de salvar a questão.");
+        document.getElementById("cqDisciplina")?.focus();
+        return;
+      }
+      if (!alternativa_a || !alternativa_b || !alternativa_c || !alternativa_d) {
+        showErroCQ("Preencha as alternativas A, B, C e D.");
+        (!alternativa_a ? document.getElementById("cqA")
+          : !alternativa_b ? document.getElementById("cqB")
+          : !alternativa_c ? document.getElementById("cqC")
+          : document.getElementById("cqD"))?.focus();
+        return;
+      }
+      if (!correta) {
+        showErroCQ("Selecione a alternativa correta.");
+        document.getElementById("cqCorreta")?.focus();
+        return;
+      }
 
     // 1) upload imagem (se houver)
     let imagem_url = (cqModo === "editar") ? (cqImagemAtualUrl || null) : null;
@@ -5059,15 +7040,13 @@ function fecharBQModal() { modalBQ.classList.remove("show"); }
   function buildBQContext() {
     const cursoSel = (fCurso?.value || simuladoAtual?.curso || "").trim();
     let unidadeSel = String(fUnidade?.value || simuladoAtual?.unidade || "").trim();
-    let serieSel = String(simuladoAtual?.turma || "").trim();
     const anoSel = simuladoAtual?.ano || anoAtual();
 
     if (cursoSel && simuladoAtual?.curso && cursoSel !== simuladoAtual.curso) {
       unidadeSel = "";
-      serieSel = "";
     }
 
-    return { curso: cursoSel, unidade: unidadeSel, serie: serieSel, ano: anoSel };
+    return { curso: cursoSel, unidade: unidadeSel, serie: "", ano: anoSel };
   }
 
   async function carregarDisciplinasFiltro(ctx) {
@@ -5134,20 +7113,23 @@ function fecharBQModal() { modalBQ.classList.remove("show"); }
       } else {
         const tabelaBQ = tbodyBQ.closest("table");
         if (tabelaBQ) tabelaBQ.classList.add("table-mobile");
-        tbodyBQ.innerHTML = rows.map(q => `
-          <tr>
-            <td data-label="Enunciado">${escapeHtml(q.enunciado || "")}</td>
-            <td data-label="Correta">${escapeHtml(q.correta || "")}</td>
-            <td data-label="Disciplina">${escapeHtml(q.disciplina_nome || q.materia || "")}</td>
-            <td data-label="Cadastrada por">${escapeHtml(q.professor_nome || q.criada_por_matricula || "-")}</td>
-            <td data-label="Ações" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
-              ${actionBtn({ label: "Adicionar", icon: "add", cls: "btn-success", attrs: `data-add="${q.id}"` })}
-              ${actionBtn({ label: "Editar", icon: "edit", cls: "btn-neutral", attrs: `data-edit="${q.id}"` })}
-              ${actionBtn({ label: "Excluir", icon: "trash", cls: "btn-danger", attrs: `data-del="${q.id}"` })}
-            </td>
-          </tr>
-        `).join("");
-      }
+        tbodyBQ.innerHTML = rows.map(q => {
+          const podeExcluirQuestao = s.perfil === "admin" || String(q.criada_por_matricula || "").trim() === String(s.matricula || "").trim();
+          return `
+            <tr>
+              <td data-label="Enunciado">${escapeHtml(q.enunciado || "")}</td>
+              <td data-label="Correta">${escapeHtml(q.correta || "")}</td>
+              <td data-label="Disciplina">${escapeHtml(q.disciplina_nome || q.materia || "")}</td>
+              <td data-label="Cadastrada por">${escapeHtml(q.professor_nome || q.criada_por_matricula || "-")}</td>
+              <td data-label="Ações" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                ${actionBtn({ label: "Adicionar", icon: "add", cls: "btn-success", attrs: `data-add="${q.id}"` })}
+                ${actionBtn({ label: "Editar", icon: "edit", cls: "btn-neutral", attrs: `data-edit="${q.id}"` })}
+                ${podeExcluirQuestao ? actionBtn({ label: "Excluir", icon: "trash", cls: "btn-danger", attrs: `data-del="${q.id}"` }) : ""}
+              </td>
+            </tr>
+          `;
+        }).join("");
+        }
 
       if (bqPrev) bqPrev.disabled = bqPage <= 1;
       if (bqNext) bqNext.disabled = bqPage >= totalPag;
@@ -5173,7 +7155,7 @@ function fecharBQModal() { modalBQ.classList.remove("show"); }
 
       cqModo = "editar";
       cqEditId = Number(q.id);
-      cqImagemAtualUrl = q.imagem_url || null;
+      cqImagemAtualUrl = normalizeImageUrl(q.imagem_url) || null;
 
       // Atualiza "contexto" mostrado no topo do modal (agora reflete a questão, não o simulado)
       if (cqSerie) cqSerie.textContent = q.serie || "-";
@@ -5270,9 +7252,10 @@ function fecharBQModal() { modalBQ.classList.remove("show"); }
         const ok = confirm("Excluir esta questão do Banco de Questões?\n\nObs.: ela poderá ser removida dos simulados em que estiver vinculada.");
         if (!ok) return;
 
-        const r = await api(`/api/questoes/${qid}`, { method: "DELETE" });
-        if (!r.ok) {
-          alert(r.msg || "Erro ao excluir.");
+        try{
+          await api(`/api/questoes/${qid}`, { method: "DELETE" });
+        }catch(e){
+          alert(e.message || "Você não pode apagar questões de outro professor.");
           return;
         }
 
@@ -5332,7 +7315,7 @@ function fecharBQModal() { modalBQ.classList.remove("show"); }
 
     const ctx = {
       curso: simuladoAtual.curso,
-      serie: simuladoAtual.turma,
+      serie: "",
       unidade: simuladoAtual.unidade,
       ano: simuladoAtual.ano || anoAtual()
     };

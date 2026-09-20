@@ -36,6 +36,14 @@
           </div>
         </div>
 
+        <div class="notice" style="margin:0 0 14px 0;">
+          <strong>Formato do arquivo para importação:</strong><br>
+          Use um arquivo <b>.csv</b> com cabeçalho exatamente assim: <b>matricula,nome,serie</b>.<br>
+          Exemplo:<br>
+          <code>matricula,nome,serie</code><br>
+          <code>2026001,João da Silva,INFO I</code>
+        </div>
+
         <div class="table-wrap">
           <table class="table" id="tabelaAlunos">
             <thead>
@@ -74,12 +82,31 @@
     </section>
   </main>
 
-  <footer class="footer">© 2026 – Avaliar | Portal de Avaliações Digitais| CEEP<br>Acesso interno</footer>
+  <div class="modal-backdrop" id="modalImportarAlunos" style="display:none;">
+    <div class="modal">
+      <div class="modal-header">
+        <span>Importar alunos</span>
+        <button class="btn-close" id="btnFecharImportarAlunos" type="button" aria-label="Fechar">X</button>
+      </div>
+      <div class="modal-body">
+        <p><strong>Formato esperado do arquivo:</strong></p>
+        <p>Use um arquivo <b>.csv</b> com cabeçalho exatamente assim:</p>
+        <p><code>matricula,nome,serie</code></p>
+        <p><strong>Exemplo:</strong></p>
+        <p><code>2026001,João da Silva,INFO I</code></p>
+        <p>Você pode salvar a planilha do Excel como <b>CSV UTF-8</b> antes de importar.</p>
 
-  <script src="script.js"></script>
+        <div class="modal-actions">
+          <button class="btn btn-secondary" id="btnBaixarModeloCSV" type="button">Baixar modelo CSV</button>
+          <button class="btn" id="btnSelecionarCSV" type="button">Selecionar arquivo</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer class="footer">© 2026 – Avaliar | Portal de Avaliações Digitais<br>Acesso interno</footer>
+
+  <script src="script.js" defer></script>
 </body>
 </html>
-
-
-
 

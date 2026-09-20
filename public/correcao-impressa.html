@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Avaliar | Correção impressa</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="app">
+  <header id="header"></header>
+
+  <main class="page">
+    <section class="panel">
+      <div class="panel-title">CORREÇÃO DE PROVA IMPRESSA</div>
+      <div class="panel-body">
+        <div class="notice">
+          <strong>Uso:</strong><br>
+          Leia o QR code da prova ou cole o código impresso para carregar o aluno. Ao enviar a imagem da folha de respostas, o sistema tenta preencher automaticamente as bolhas marcadas.
+        </div>
+
+        <div class="form-grid" style="margin-top:14px;">
+          <div class="field" style="grid-column:1/-1;">
+            <label>Código da prova / token do QR</label>
+            <textarea id="printedToken" rows="3" placeholder="Cole aqui o código lido do QR code"></textarea>
+          </div>
+        </div>
+
+        <div class="modal-actions" style="margin-top:12px;">
+          <button class="btn btn-secondary" id="btnAbrirCameraPrinted" type="button">Ler QR pela câmera</button>
+          <button class="btn btn-secondary" id="btnImagemPrinted" type="button">Ler folha por imagem</button>
+          <button class="btn" id="btnCarregarPrinted" type="button">Carregar prova</button>
+          <button class="btn btn-secondary" id="btnLimparPrinted" type="button">Limpar</button>
+        </div>
+
+        <input type="file" id="printedImageFile" accept="image/*" style="display:none;" />
+
+        <div id="printedScannerBox" class="notice" style="display:none; margin-top:14px;">
+          <strong>Leitor de QR:</strong><br>
+          Aponte a câmera para o QR code da prova impressa.
+          <div style="margin-top:10px;">
+            <video id="printedVideo" autoplay playsinline muted style="width:100%; max-width:420px; border-radius:12px; background:#0f172a;"></video>
+          </div>
+          <div class="modal-actions" style="margin-top:10px;">
+            <button class="btn btn-secondary" id="btnFecharCameraPrinted" type="button">Fechar câmera</button>
+          </div>
+        </div>
+
+        <div id="printedInfo" style="display:none; margin-top:16px;"></div>
+        <div id="printedAnswersWrap" style="display:none; margin-top:16px;"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">© 2026 – Avaliar | Portal de Avaliações Digitais<br>Acesso interno</footer>
+  <script src="script.js" defer></script>
+</body>
+</html>

@@ -38,6 +38,27 @@ function buildArgs(outputPath) {
   return ["-h", host, "-p", port, "-U", user, "-d", db, "--format=plain", "--file", outputPath];
 }
 
+function resolvePgDump() {
+  const configured = String(process.env.PG_DUMP_PATH || "").trim();
+  if (configured) return configured;
+
+  const candidates = [
+    path.join("C:", "Program Files", "PostgreSQL", "18", "bin", "pg_dump.exe"),
+    path.join("C:", "Program Files", "PostgreSQL", "17", "bin", "pg_dump.exe"),
+    path.join("C:", "Program Files", "PostgreSQL", "16", "bin", "pg_dump.exe"),
+    path.join("C:", "Program Files", "PostgreSQL", "15", "bin", "pg_dump.exe"),
+    path.join("C:", "Program Files", "PostgreSQL", "14", "bin", "pg_dump.exe"),
+    "pg_dump",
+  ];
+
+  for (const candidate of candidates) {
+    if (candidate === "pg_dump") return candidate;
+    if (fs.existsSync(candidate)) return candidate;
+  }
+
+  return "pg_dump";
+}
+
 function cleanupOldBackups(dir, keep = 5) {
   const files = fs.readdirSync(dir)
     .filter((f) => /^db_\d{8}_\d{6}\.sql$/.test(f))
@@ -55,11 +76,16 @@ async function main() {
 
   const outputPath = path.join(backupDir, `db_${timestamp()}.sql`);
   const args = buildArgs(outputPath);
+  const pgDumpPath = resolvePgDump();
 
   const env = { ...process.env };
   if (process.env.PGPASSWORD) env.PGPASSWORD = process.env.PGPASSWORD;
 
-  const child = spawn("pg_dump", args, { env, stdio: "inherit" });
+  const child = spawn(pgDumpPath, args, { env, stdio: "inherit" });
+  child.on("error", (err) => {
+    console.error(`Erro ao executar pg_dump: ${err.message || err}`);
+    process.exit(1);
+  });
   child.on("exit", (code) => {
     if (code !== 0) {
       process.exit(code || 1);

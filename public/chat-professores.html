@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Avaliar | Chat interno</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="app page-chat-staff">
+  <header id="header"></header>
+
+  <main class="page">
+    <section class="panel">
+      <div class="panel-title">Chat Interno</div>
+      <div class="panel-body">
+        <div class="chat-staff-layout">
+          <aside class="chat-sidebar">
+            <div class="chat-sidebar-head">
+            
+              
+            </div>
+            <div id="chatChannels" class="chat-channels"></div>
+          </aside>
+
+          <section class="chat-main">
+            <div class="chat-main-head">
+              <div>
+                <h2 id="chatChannelTitle">Chat interno</h2>
+                <p id="chatChannelDesc"></p>
+              </div>
+              <div id="chatStatus" class="chat-status"></div>
+            </div>
+
+            <div id="chatMessages" class="chat-messages">
+              <div id="chatEmpty" class="chat-empty">
+                <strong>Nenhuma mensagem ainda.</strong>
+                <span>Use o campo abaixo para iniciar a conversa.</span>
+              </div>
+            </div>
+
+            <form id="chatForm" class="chat-form">
+              <textarea id="chatInput" rows="4" maxlength="2000" placeholder="Digite sua mensagem..."></textarea>
+              <div class="chat-form-actions">
+                <span>Somente professores e administradores têm acesso.</span>
+                <button type="submit" class="btn" id="chatSend">Enviar</button>
+              </div>
+            </form>
+          </section>
+
+          <aside class="chat-presence">
+            <div class="chat-presence-head">
+              <h2>Equipe interna</h2>
+              <p id="chatPresenceSummary">Carregando presença...</p>
+            </div>
+            <div id="chatPresenceList" class="chat-presence-list"></div>
+          </aside>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    © 2026 – Avaliar | Portal de Avaliações Digitais<br>Acesso interno
+  </footer>
+
+  <script src="script.js" defer></script>
+</body>
+</html>

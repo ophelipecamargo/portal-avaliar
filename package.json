@@ -8,7 +8,7 @@
     "start:prod": "set NODE_ENV=production&& node server.js",
     "backup:db": "node scripts/backup-db.js",
     "cap:update-url": "node scripts/update-capacitor-url.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --check server.js && node --check db.js && node --check public/script.js"
   },
   "keywords": [],
   "author": "",
