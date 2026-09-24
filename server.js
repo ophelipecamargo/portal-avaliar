@@ -1,4 +1,7 @@
 require("dotenv").config();
+// Fuso horário oficial do Portal Avaliar (Brasil):
+// mantém as funções Date() do Node alinhadas ao horário de Brasília.
+process.env.TZ = process.env.TZ || "America/Sao_Paulo";
 const path = require("path");
 const fs = require("fs");
 const { spawn } = require("child_process");
