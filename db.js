@@ -6,6 +6,8 @@ const { AsyncLocalStorage } = require("async_hooks");
 types.setTypeParser(1114, (value) => value);
 
 const pool = new Pool({
+  // Mantém NOW() e timestamps do PostgreSQL no horário de Brasília.
+  options: "-c timezone=America/Sao_Paulo",
   connectionString: process.env.DATABASE_URL,
   host: process.env.PGHOST || "localhost",
   port: Number(process.env.PGPORT || 5432),
