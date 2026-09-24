@@ -1,112 +1,541 @@
-AvaliaCEEP
+# Portal Avaliar
 
-Visão geral
-- Portal de avaliações com perfis `admin`, `professor` e `aluno`.
-- Backend em Node.js + Express com PostgreSQL.
-- Front-end estático em HTML/CSS/JS puro.
-- Aplicativo Android via Capacitor usando a mesma base web.
+Sistema web de avaliações educacionais desenvolvido para criação, aplicação, correção e acompanhamento de avaliações e simulados.
 
-Funcionalidades principais
-- Autenticação por perfil com sessão.
-- Banco de questões com curso, série, unidade, disciplina e imagem.
-- Criação, edição, replicação e reaplicação de avaliações.
-- Aplicação digital para alunos com controle de tempo, avisos e bloqueio.
-- Impressão personalizada por aluno com cabeçalho, token e QR para correção impressa.
-- Resultados, gráficos, ranking e relatórios por turma/série.
+O Portal Avaliar possui diferentes perfis de acesso e integra recursos para professores, administradores e alunos, incluindo banco de questões, avaliações digitais, resultados, relatórios e recursos de correção impressa.
+
+---
+
+## Visão geral
+
+O Portal Avaliar é composto por:
+
+- aplicação web;
+- API/backend em Node.js e Express;
+- banco de dados PostgreSQL;
+- interface em HTML, CSS e JavaScript;
+- aplicativo Android baseado na mesma aplicação web utilizando Capacitor.
+
+### Perfis de acesso
+
+- **Administrador:** gerenciamento geral do sistema, usuários, alunos, professores, questões, avaliações e resultados.
+- **Professor:** gerenciamento de questões, avaliações e acompanhamento dos resultados.
+- **Aluno:** acesso às avaliações liberadas, realização dos simulados e consulta aos resultados disponíveis.
+
+---
+
+## Funcionalidades
+
+### Autenticação e usuários
+
+- Autenticação por perfil.
+- Controle de sessão.
+- Perfis de administrador, professor e aluno.
+- Alteração e recuperação de senha.
+- Reset administrativo de senha.
+- Controle de presença online/offline.
+
+### Banco de questões
+
+- Cadastro de questões.
+- Edição de questões.
+- Organização por:
+  - curso;
+  - série;
+  - unidade;
+  - disciplina.
+- Inclusão de imagens nas questões.
+- Utilização das questões na criação de avaliações.
+
+### Avaliações e simulados
+
+- Criação de avaliações.
+- Edição de avaliações.
+- Replicação de avaliações.
+- Reaplicação de avaliações.
+- Controle de tempo.
+- Avisos durante a realização.
+- Bloqueio de tentativas.
 - Liberação manual de tentativas bloqueadas.
-- Chat interno para professores e administradores com presença online/offline.
-- Recuperação de senha por solicitação e reset administrativo.
+- Controle das respostas dos alunos.
 
-Stack
+### Avaliação impressa
+
+- Impressão personalizada por aluno.
+- Cabeçalho personalizado.
+- Identificação por token.
+- QR Code para identificação/correção.
+- Correção de avaliações impressas.
+
+### Resultados e relatórios
+
+- Resultados por aluno.
+- Resultados por turma.
+- Resultados por série.
+- Gráficos de desempenho.
+- Relatórios.
+- Ranking de resultados.
+
+### Comunicação
+
+- Chat interno entre professores e administradores.
+- Indicador de presença online/offline.
+- Controle de mensagens lidas.
+
+---
+
+## Tecnologias
+
+### Backend
+
 - Node.js
 - Express
 - PostgreSQL
-- HTML, CSS e JavaScript
-- Capacitor Android
 
-Requisitos
-- Node.js 18+
-- PostgreSQL 13+ ou compatível
-- Java/Android Studio apenas para build Android
+### Frontend
 
-Instalação
-1. `npm install`
-2. Configure o arquivo `.env`
-3. `npm start`
-4. Acesse `http://localhost:3000`
+- HTML5
+- CSS3
+- JavaScript
 
-Scripts
-- `npm start`: inicia o servidor
-- `npm run start:prod`: inicia com `NODE_ENV=production`
-- `npm run backup:db`: executa backup manual do banco
-- `npm run cap:update-url`: atualiza a URL usada pelo app Android
-- `npm test`: valida a sintaxe de `server.js`, `db.js` e `public/script.js`
+### Aplicativo
 
-Variáveis de ambiente
-- `PORT`: porta HTTP, padrão `3000`
-- `SESSION_SECRET`: segredo da sessão
-- `NODE_ENV`: use `production` em ambiente real
-- `DATABASE_URL`: conexão completa com Postgres, opcional
-- `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`: conexão Postgres
-- `PG_DUMP_PATH`: caminho do `pg_dump`, opcional
-- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`: envio de e-mail
-- `BACKUP_ENABLED=1`: ativa backup automático
-- `BACKUP_HOUR`, `BACKUP_MINUTE`: agenda do backup
-- `BACKUP_ON_START=1`: executa backup ao iniciar
-- `BACKUP_KEEP`: quantidade de arquivos mantidos
+- Capacitor
+- Android
 
-Estrutura do projeto
-- `server.js`: rotas, autenticação e regras de negócio
-- `db.js`: schema, índices e migrações incrementais
-- `public/`: telas e assets da aplicação
-- `scripts/`: utilitários operacionais
-- `docs/API.md`: rotas da API
-- `docs/Projeto_AvaliaCEEP.md`: visão funcional e operacional
-- `docs/APK.md`: fluxo do app Android
+---
 
-Páginas principais
-- `public/dashboard.html`
-- `public/questoes.html`
-- `public/simulados-criar.html`
-- `public/simulado-detalhe.html`
-- `public/simulados-aluno.html`
-- `public/simulado-realizar.html`
-- `public/simulado-revisao.html`
-- `public/resultados.html`
-- `public/graficos.html`
-- `public/liberacoes.html`
-- `public/chat-professores.html`
-- `public/correcao-impressa.html`
-- `public/perfil.html`
+## Requisitos
 
-Banco e inicialização
-- `db.init()` cria tabelas, índices e colunas faltantes na subida do servidor.
-- O sistema mantém histórico por ano letivo.
-- `last_activity` é usado para presença de alunos, professores e admins.
-- O chat interno usa `staff_chat_messages` e `staff_chat_reads`.
+Para executar o projeto localmente:
 
-Validação atual
-- O projeto não possui suíte de testes automatizados.
-- A validação hoje é majoritariamente manual, com checagem sintática mínima via `npm test`.
-- Comandos úteis:
-  - `node --check server.js`
-  - `node --check db.js`
-  - `node --check public/script.js`
+- Node.js 18 ou superior
+- PostgreSQL 13 ou superior, ou versão compatível
+- npm
+- Java e Android Studio, caso seja necessário gerar o aplicativo Android
 
-Checklist manual recomendado
-1. Login com `admin`, `professor` e `aluno`
-2. Cadastro e edição de questão com disciplina/imagem/curso
-3. Inclusão de questão do banco em um simulado
-4. Aplicação de avaliação e envio pelo aluno
-5. Impressão por aluno, QR/token e correção impressa
-6. Revisão, resultados, gráficos e liberações
-7. Chat interno, badge do menu e presença online/offline
-8. Layout mobile do menu lateral e badges
+---
 
-Observações importantes
-- `npm test` valida sintaxe, mas não substitui teste funcional.
-- Há bastante lógica concentrada em `public/script.js` e `server.js`; qualquer mudança grande deve ser testada por fluxo.
-- O diretório `backups/` é preenchido apenas quando o backup é executado.
+## Instalação
 
-Licença
-- Definir conforme a política do projeto.
+Clone o repositório:
+
+```bash
+git clone https://github.com/ophelipecamargo/portal-avaliar.git
+cd portal-avaliar
+```
+
+Instale as dependências:
+
+```bash
+npm install
+```
+
+Configure as variáveis de ambiente utilizando o arquivo:
+
+```text
+.env.example
+```
+
+Crie o arquivo `.env` e informe os valores correspondentes ao ambiente local.
+
+Depois inicie o sistema:
+
+```bash
+npm start
+```
+
+A aplicação estará disponível, por padrão, em:
+
+```text
+http://localhost:3000
+```
+
+---
+
+## Variáveis de ambiente
+
+O sistema utiliza variáveis de ambiente para configuração do banco de dados, sessão, envio de e-mails e backups.
+
+### PostgreSQL
+
+```env
+PGHOST=
+PGPORT=
+PGUSER=
+PGPASSWORD=
+PGDATABASE=
+```
+
+Também existe suporte à configuração por meio de:
+
+```env
+DATABASE_URL=
+```
+
+### Sessão
+
+```env
+SESSION_SECRET=
+```
+
+### Aplicação
+
+```env
+PORT=
+NODE_ENV=
+APP_SERVER_URL=
+```
+
+### SMTP
+
+Configurações utilizadas para envio de e-mails:
+
+```env
+SMTP_HOST=
+SMTP_PORT=
+SMTP_USER=
+SMTP_PASS=
+SMTP_FROM=
+```
+
+### Backup
+
+Configurações relacionadas aos backups automáticos:
+
+```env
+BACKUP_ENABLED=
+BACKUP_HOUR=
+BACKUP_MINUTE=
+BACKUP_ON_START=
+BACKUP_KEEP=
+```
+
+### Segurança
+
+O arquivo `.env` contém informações sensíveis e **não deve ser enviado ao GitHub**.
+
+Utilize o arquivo `.env.example` como modelo.
+
+---
+
+## Estrutura do projeto
+
+```text
+portal-avaliar/
+│
+├── public/
+│   ├── páginas HTML
+│   ├── CSS
+│   ├── JavaScript
+│   └── assets
+│
+├── scripts/
+│   └── utilitários operacionais
+│
+├── docs/
+│   ├── API.md
+│   ├── Projeto_AvaliaCEEP.md
+│   └── APK.md
+│
+├── android/
+│   └── projeto Android/Capacitor
+│
+├── backups/
+│   └── backups locais do banco
+│
+├── db.js
+├── server.js
+├── package.json
+├── package-lock.json
+├── capacitor.config.json
+├── .env.example
+└── README.md
+```
+
+> O diretório `backups/` é utilizado localmente e não é versionado no Git.
+
+---
+
+## Arquivos principais
+
+### `server.js`
+
+Responsável pelo servidor Express, rotas, autenticação, sessões e regras de negócio da aplicação.
+
+### `db.js`
+
+Responsável pela conexão e inicialização do banco de dados, incluindo tabelas, índices e migrações incrementais.
+
+### `public/`
+
+Contém as interfaces da aplicação.
+
+### `scripts/`
+
+Contém scripts e utilitários utilizados na manutenção e operação do sistema.
+
+### `docs/`
+
+Documentação técnica e funcional do projeto.
+
+---
+
+## Principais páginas
+
+Entre as principais interfaces do sistema estão:
+
+- `dashboard.html`
+- `questoes.html`
+- `simulados-criar.html`
+- `simulado-detalhe.html`
+- `simulados-aluno.html`
+- `simulado-realizar.html`
+- `simulado-revisao.html`
+- `resultados.html`
+- `graficos.html`
+- `liberacoes.html`
+- `chat-professores.html`
+- `correcao-impressa.html`
+- `perfil.html`
+
+---
+
+## Banco de dados
+
+A inicialização do banco é realizada por:
+
+```javascript
+db.init()
+```
+
+Durante a inicialização, o sistema pode criar ou atualizar estruturas necessárias, incluindo:
+
+- tabelas;
+- índices;
+- colunas;
+- estruturas utilizadas pelas funcionalidades do sistema.
+
+O sistema também mantém informações relacionadas ao ano letivo.
+
+O controle de atividade dos usuários utiliza o campo:
+
+```text
+last_activity
+```
+
+O chat interno utiliza estruturas específicas para mensagens e leitura, incluindo:
+
+```text
+staff_chat_messages
+staff_chat_reads
+```
+
+---
+
+## Scripts disponíveis
+
+### Iniciar a aplicação
+
+```bash
+npm start
+```
+
+### Iniciar em produção
+
+```bash
+npm run start:prod
+```
+
+### Executar backup manual do banco
+
+```bash
+npm run backup:db
+```
+
+### Atualizar URL utilizada pelo aplicativo Android
+
+```bash
+npm run cap:update-url
+```
+
+### Validação sintática
+
+```bash
+npm test
+```
+
+---
+
+## Validação e testes
+
+Atualmente o projeto não possui uma suíte completa de testes automatizados.
+
+A validação é composta principalmente por:
+
+- testes manuais dos fluxos;
+- validação sintática;
+- testes funcionais da aplicação.
+
+Também podem ser utilizados:
+
+```bash
+node --check server.js
+```
+
+```bash
+node --check db.js
+```
+
+```bash
+node --check public/script.js
+```
+
+---
+
+## Checklist de testes
+
+Antes de uma nova versão ser considerada estável, recomenda-se verificar:
+
+### Autenticação
+
+- [ ] Login de administrador
+- [ ] Login de professor
+- [ ] Login de aluno
+- [ ] Alteração de senha
+- [ ] Recuperação/reset de senha
+
+### Questões
+
+- [ ] Cadastro de questão
+- [ ] Edição de questão
+- [ ] Imagem da questão
+- [ ] Organização por curso, série e disciplina
+
+### Avaliações
+
+- [ ] Criação de avaliação
+- [ ] Inclusão de questões
+- [ ] Aplicação da avaliação
+- [ ] Controle de tempo
+- [ ] Envio das respostas
+- [ ] Bloqueio de tentativa
+- [ ] Liberação de tentativa
+
+### Resultados
+
+- [ ] Resultado individual
+- [ ] Resultado por turma
+- [ ] Gráficos
+- [ ] Relatórios
+- [ ] Ranking
+
+### Correção impressa
+
+- [ ] Impressão individual
+- [ ] Token
+- [ ] QR Code
+- [ ] Correção
+
+### Comunicação
+
+- [ ] Chat interno
+- [ ] Indicador online/offline
+- [ ] Badge de mensagens
+
+### Interface
+
+- [ ] Desktop
+- [ ] Tablet
+- [ ] Smartphone
+- [ ] Menu lateral
+- [ ] Navegação entre páginas
+
+---
+
+## Desenvolvimento
+
+O projeto utiliza a branch `main` como versão principal.
+
+Para alterações maiores, recomenda-se trabalhar em uma branch separada:
+
+```bash
+git checkout -b nome-da-alteracao
+```
+
+Após concluir e testar a alteração:
+
+```bash
+git add .
+git commit -m "Descrição da alteração"
+git push -u origin nome-da-alteracao
+```
+
+Alterações estáveis podem posteriormente ser incorporadas à `main`.
+
+---
+
+## Segurança
+
+Alguns arquivos e diretórios são propositalmente ignorados pelo Git:
+
+```text
+.env
+node_modules/
+backups/
+*.log
+```
+
+Esses arquivos podem conter informações sensíveis, dependências locais ou dados que não devem ser versionados.
+
+Nunca publique no repositório:
+
+- senhas;
+- tokens;
+- chaves privadas;
+- credenciais de banco de dados;
+- dados reais de alunos;
+- backups contendo dados pessoais.
+
+---
+
+## Estado atual do projeto
+
+O Portal Avaliar encontra-se em desenvolvimento contínuo.
+
+A aplicação possui funcionalidades operacionais para:
+
+- gerenciamento de usuários;
+- banco de questões;
+- criação e aplicação de avaliações;
+- realização de simulados;
+- resultados;
+- relatórios;
+- correção impressa;
+- comunicação interna;
+- aplicativo Android.
+
+Novas funcionalidades e melhorias podem ser incorporadas conforme a evolução do projeto.
+
+---
+
+## Próximas etapas
+
+Possíveis etapas futuras:
+
+- aprimoramento dos testes automatizados;
+- melhorias de segurança;
+- otimização do banco de dados;
+- melhorias de desempenho;
+- publicação em ambiente de produção;
+- configuração de domínio próprio;
+- melhorias no aplicativo Android;
+- expansão dos relatórios e indicadores.
+
+---
+
+## Projeto
+
+**Portal Avaliar**
+
+Sistema de avaliações educacionais desenvolvido com foco em organização, aplicação e acompanhamento do processo avaliativo.
